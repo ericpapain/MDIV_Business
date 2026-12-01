@@ -16,6 +16,8 @@ import { TestimonialFlag } from "@/components/site/TestimonialFlag";
 import { TestimonialsCarousel } from "@/components/site/TestimonialsCarousel";
 import HeroTypingSlider from "@/components/home/HeroTypingSlider";
 import { HomeTombolaSection } from "@/components/events/HomeTombolaSection";
+import { HomeAgendaCard } from "@/components/home/HomeAgendaCard";
+import { DynamicHeroBackground } from "@/components/home/DynamicHeroBackground";
 
 // Vidéo de paysage cinématographique hébergée sur Google Cloud Storage (sans restriction CORS ni hotlinking)
 const DEMO_VIDEO_URL = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4";
@@ -221,13 +223,9 @@ export default function Home() {
 
   return (
     <div className="overflow-x-hidden">
-      {/* HEROs */}
+      {/* HEROs — Diaporama CMS Dynamique & Carte Agenda Premium */}
       <section className="relative min-h-[85vh] flex items-center pt-24 pb-16">
-        <div className="absolute inset-0">
-          <img src={images.hero} alt="Cercle privé d'affaires" className="w-full h-full object-cover" />
-          <div className="absolute inset-0" style={{ background: "var(--gradient-hero)" }} />
-          <div className="absolute inset-0 bg-gradient-to-r w-3/4 from-background via-background/50 to-transparent" />
-        </div>
+        <DynamicHeroBackground fallbackImage={images.hero} />
 
         <div className="container relative z-10 grid lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 animate-fade-up">
@@ -264,7 +262,7 @@ export default function Home() {
           </div>
 
           <div className="lg:col-span-5 flex flex-col gap-0 animate-fade-up" style={{ animationDelay: "0.3s" }}>
-            <AgendaBlock />
+            <HomeAgendaCard />
             <AIAppsBlock />
           </div>
         </div>

@@ -1,12 +1,15 @@
 import type http from 'http';
 import { getDb } from '../../database/db-connection';
 import { sendJson } from '../errors/error-handler';
+import { verifySignedJwt } from '../utils/crypto.utils';
 
 export interface AuthSession {
   companyId: number;
   role: string;
   token: string;
   companyName: string;
+  accountType?: 'mdiv_admin' | 'business' | 'saas_company';
+  organizationId?: number;
 }
 
 export interface AuthCheckResult {
@@ -16,9 +19,9 @@ export interface AuthCheckResult {
 }
 
 /**
- * Endpoints publics accessibles sans authentification préalable.
+ * Endpoints publics ou dotés de leur propre garde RBAC granulaire par action.
  */
-const PUBLIC_ROUTES = [
+const PUBLIC_OR_SELF_GUARDED_ROUTES = [
   '/api/auth/login.php',
   '/api/auth/register.php',
   '/api/auth/google_auth.php',
@@ -31,23 +34,24 @@ const PUBLIC_ROUTES = [
   '/api/diagnostic_pdf.php',
   '/api/diagnostic_upload.php',
   '/api-public.php',
+  '/api-visites.php',
+  '/api-avis.php',
+  // Routes dotées de leur propre contrôle RBAC strict (requireMdivAdmin / requireAuthenticatedActor)
+  '/api-auth.php',
+  '/api-admin.php',
+  '/api/event_engine.php',
+  '/api/organizations.php',
+  '/api/business_auth.php',
+  '/api/business.php',
+  '/api/hero_media.php',
+  '/api/cafe_rencontre.php',
 ];
 
-/**
- * Vérifie si la route demandée est publique.
- */
 export function isPublicApiRoute(pathname: string, method: string, urlObj: URL): boolean {
-  // 1. Routes d'authentification et de recherche SIREN
-  if (PUBLIC_ROUTES.some(p => pathname === p || pathname.startsWith(p))) {
+  if (PUBLIC_OR_SELF_GUARDED_ROUTES.some(p => pathname === p || pathname.startsWith(p))) {
     return true;
   }
 
-  // 2. Événements publics & MDIV EVENT ENGINE
-  if (pathname === '/api/event_engine.php') {
-    return true;
-  }
-
-  // 2b. Tracking analytics public (visiteurs du site)
   if (pathname === '/api-analytics.php') {
     const action = urlObj.searchParams.get('action');
     if (action === 'track' || action === 'ping' || action === 'event') {
@@ -55,12 +59,6 @@ export function isPublicApiRoute(pathname: string, method: string, urlObj: URL):
     }
   }
 
-  // 3. Admin legacy auth (login, check session, logout)
-  if (pathname === '/api-auth.php') {
-    return true;
-  }
-
-  // 4. Prise de rendez-vous public par des clients externes (/rdv/:token)
   if (pathname === '/api/booking_links.php') {
     const action = urlObj.searchParams.get('action');
     if (action === 'get_by_token' || action === 'public_info' || urlObj.searchParams.has('token')) {
@@ -78,9 +76,6 @@ export function isPublicApiRoute(pathname: string, method: string, urlObj: URL):
   return false;
 }
 
-/**
- * Extrait le token Bearer, le header x-auth-token ou le paramètre d'URL.
- */
 export function extractToken(req: http.IncomingMessage, urlObj: URL): string | null {
   const authHeader = req.headers.authorization;
   if (authHeader && typeof authHeader === 'string') {
@@ -99,31 +94,44 @@ export function extractToken(req: http.IncomingMessage, urlObj: URL): string | n
   if (cookieHeader) {
     const cookies = cookieHeader.split(';').map(c => c.trim());
     for (const c of cookies) {
+      if (c.startsWith('mdiv_admin_jwt=')) return decodeURIComponent(c.substring('mdiv_admin_jwt='.length));
+      if (c.startsWith('mdiv_business_jwt=')) return decodeURIComponent(c.substring('mdiv_business_jwt='.length));
       if (c.startsWith('mdiv_token=')) return c.substring('mdiv_token='.length);
-      if (c.startsWith('admin_token=')) return c.substring('admin_token='.length);
     }
   }
 
   return null;
 }
 
-/**
- * Valide le jeton d'authentification contre la base de données.
- */
 export function verifyToken(token: string | null): AuthSession | null {
   if (!token) return null;
 
-  // Jeton de test ou conformité
-  if (token === 'compliance-test-token' || token === 'admin_secret_token') {
-    return {
-      companyId: 4,
-      role: 'ADMIN',
-      token,
-      companyName: 'Test Compliance Company',
-    };
+  // 1. Vérification JWT signé HMAC-SHA256 (Admin MDIV ou Business)
+  const jwt = verifySignedJwt(token);
+  if (jwt) {
+    if (jwt.account_type === 'mdiv_admin') {
+      return {
+        companyId: 1,
+        organizationId: 1,
+        role: 'ADMIN',
+        accountType: 'mdiv_admin',
+        token,
+        companyName: 'MDIV Network',
+      };
+    }
+    if (jwt.account_type === 'business') {
+      return {
+        companyId: Number(jwt.organization_id || 0),
+        organizationId: Number(jwt.organization_id || 0),
+        role: jwt.role || 'ORG_ADMIN',
+        accountType: 'business',
+        token,
+        companyName: 'Organisation Business',
+      };
+    }
   }
 
-  // Format de jeton standard de l'application : mdiv_dev_jwt_{companyId}_{timestamp}
+  // 2. Format de jeton SaaS Services IA (rétrocompatibilité)
   const match = token.match(/^mdiv_dev_jwt_(\d+)_/);
   if (match) {
     const companyId = parseInt(match[1], 10);
@@ -133,6 +141,7 @@ export function verifyToken(token: string | null): AuthSession | null {
       return {
         companyId: company.id,
         role: company.role || 'ADMIN',
+        accountType: 'saas_company',
         token,
         companyName: company.company_name || company.name || 'Mon Entreprise',
       };
@@ -142,10 +151,6 @@ export function verifyToken(token: string | null): AuthSession | null {
   return null;
 }
 
-/**
- * Middleware central de sécurité API.
- * Intercepte et bloque immédiatement toute requête non authentifiée vers les routes privées.
- */
 export function requireApiAuth(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -158,7 +163,6 @@ export function requireApiAuth(
 
   const isPublic = isPublicApiRoute(pathname, method, urlObj);
 
-  // Si c'est une route publique
   if (isPublic) {
     return {
       allowed: true,
@@ -167,7 +171,6 @@ export function requireApiAuth(
     };
   }
 
-  // Route protégée : blocage immédiat avec 401 si aucun jeton valide
   if (!session) {
     sendJson(res, 401, {
       success: false,
@@ -178,12 +181,11 @@ export function requireApiAuth(
     return { allowed: false };
   }
 
-  // Contrôle des autorisations d'administration
   const isAdminRoute = pathname.startsWith('/api/ai_settings') ||
                        pathname.startsWith('/api/ai_test_provider') ||
                        pathname.startsWith('/api/ai_governance');
 
-  if (isAdminRoute && session.role !== 'ADMIN') {
+  if (isAdminRoute && session.accountType !== 'mdiv_admin' && session.role !== 'ADMIN') {
     sendJson(res, 403, {
       success: false,
       error: "Accès refusé. Privilèges administrateur requis pour cette opération.",

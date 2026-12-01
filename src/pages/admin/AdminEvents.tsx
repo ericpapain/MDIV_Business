@@ -4,7 +4,7 @@ import {
   Plus, Trash2, Calendar, MapPin, Loader2, Edit, Clock, 
   ChevronDown, ChevronUp, Check, X, Sliders, Layers, Users, 
   ExternalLink, Copy, CheckCircle2, Sparkles, Settings2, FileText,
-  Megaphone, CalendarCheck, Gift, Radio, Tv, Archive
+  Megaphone, CalendarCheck, Gift, Radio, Tv, Archive, Building2
 } from "lucide-react";
 import { ImageUpload } from "@/components/admin/ImageUpload";
 import { useToast } from "@/hooks/use-toast";
@@ -69,6 +69,7 @@ export default function AdminEvents() {
   const [selectedEngineEvent, setSelectedEngineEvent] = useState<any | null>(null);
   const [engineTab, setEngineTab] = useState<"features" | "fields" | "attendees" | "pitches" | "meetings" | "tombola" | "regie" | "links">("features");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [orgFilter, setOrgFilter] = useState<string>("all");
 
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -76,15 +77,59 @@ export default function AdminEvents() {
   const { data, isLoading } = useQuery({
     queryKey: ["admin-events"],
     queryFn: async () => {
-      const res = await fetch("/api-public.php?action=events");
-      const json = await res.json();
-      return json.data || { upcoming: [], past: [] };
+      const token = localStorage.getItem("mdiv_admin_token") || localStorage.getItem("mdiv_token");
+      const res = await fetch("/api-admin.php?action=events", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: "include",
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) return json.data;
+      }
+      const fallback = await fetch("/api-public.php?action=events");
+      const jsonFb = await fallback.json();
+      return jsonFb.data || { upcoming: [], past: [] };
     },
   });
 
-  // Filtrer uniquement les événements (pas les séjours)
-  const upcomingEvents = data?.upcoming?.filter((e: any) => e.type === "Événement") || [];
-  const pastEvents = data?.past?.filter((e: any) => e.type === "Événement") || [];
+  const updatePublicationMutation = useMutation({
+    mutationFn: async ({ id, publication_status }: { id: number; publication_status: string }) => {
+      const token = localStorage.getItem("mdiv_admin_token") || localStorage.getItem("mdiv_token");
+      const res = await fetch("/api-admin.php?action=update_publication_status", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: "include",
+        body: JSON.stringify({ id, publication_status }),
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.error || "Erreur mise à jour publication");
+      return json;
+    },
+    onSuccess: () => {
+      toast({ title: "Statut de publication mis à jour" });
+      queryClient.invalidateQueries({ queryKey: ["admin-events"] });
+    },
+    onError: (err: any) => toast({ variant: "destructive", title: "Erreur", description: err.message }),
+  });
+
+  // Liste des organismes présents pour le filtre Admin
+  const allRawEvents = [...(data?.upcoming || []), ...(data?.past || [])].filter((e: any) => e.type === "Événement");
+  const orgOptions = Array.from(
+    new Map(
+      allRawEvents.map((e: any) => [
+        String(e.organization_id || 1),
+        e.organization_name || (Number(e.organization_id || 1) === 1 ? "MDIV Network" : `Organisation #${e.organization_id}`),
+      ])
+    ).entries()
+  );
+
+  // Filtrer uniquement les événements (pas les séjours) + filtre organisme
+  const matchesOrg = (e: any) => orgFilter === "all" || String(e.organization_id || 1) === orgFilter;
+  const upcomingEvents = (data?.upcoming?.filter((e: any) => e.type === "Événement" && matchesOrg(e)) || []);
+  const pastEvents = (data?.past?.filter((e: any) => e.type === "Événement" && matchesOrg(e)) || []);
 
   const resetForm = () => {
     setTitle(""); setTitleEn(""); setDate(""); setLocation(""); setDescription(""); setDescriptionEn("");
@@ -578,13 +623,29 @@ export default function AdminEvents() {
           ) : (
             <>
               <div>
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <h2 className="font-display text-xl flex items-center gap-2 text-foreground">
                     <Calendar className="text-gold" size={20} /> Événements à venir
                   </h2>
-                  <span className="text-xs px-2.5 py-1 bg-gold/10 text-gold rounded-full font-mono">
-                    {upcomingEvents.length} actif{upcomingEvents.length > 1 ? "s" : ""}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <Building2 size={13} className="text-gold" />
+                      <select
+                        value={orgFilter}
+                        onChange={(e) => setOrgFilter(e.target.value)}
+                        aria-label="Filtrer par organisme"
+                        className="px-2.5 py-1 rounded-sm bg-muted/40 border border-border text-xs text-foreground outline-none"
+                      >
+                        <option value="all">Tous les organismes</option>
+                        {orgOptions.map(([oid, oname]) => (
+                          <option key={oid} value={oid}>{oname}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <span className="text-xs px-2.5 py-1 bg-gold/10 text-gold rounded-full font-mono">
+                      {upcomingEvents.length} actif{upcomingEvents.length > 1 ? "s" : ""}
+                    </span>
+                  </div>
                 </div>
                 <div className="space-y-3">
                   {upcomingEvents.map((ev: any) => (
@@ -596,6 +657,7 @@ export default function AdminEvents() {
                       onArchive={() => archiveEvent.mutate(ev.id)}
                       onDelete={() => { if(confirm("Supprimer cet événement ?")) deleteEvent.mutate(ev.id); }}
                       onOpenEngine={(tab) => openEngineModal(ev, tab)}
+                      onChangePublication={(st) => updatePublicationMutation.mutate({ id: ev.id, publication_status: st })}
                     />
                   ))}
                   {upcomingEvents.length === 0 && <p className="text-sm text-muted-foreground italic">Aucun événement à venir.</p>}
@@ -614,6 +676,7 @@ export default function AdminEvents() {
                       onArchive={() => archiveEvent.mutate(ev.id)}
                       onDelete={() => { if(confirm("Supprimer cet événement ?")) deleteEvent.mutate(ev.id); }}
                       onOpenEngine={(tab) => openEngineModal(ev, tab)}
+                      onChangePublication={(st) => updatePublicationMutation.mutate({ id: ev.id, publication_status: st })}
                     />
                   ))}
                   {pastEvents.length === 0 && <p className="text-sm text-muted-foreground italic">Aucun événement passé.</p>}
@@ -1008,7 +1071,8 @@ function EnhancedEventCard({
   onDuplicate,
   onArchive,
   onDelete, 
-  onOpenEngine 
+  onOpenEngine,
+  onChangePublication,
 }: { 
   ev: any; 
   onEdit: () => void; 
@@ -1016,12 +1080,16 @@ function EnhancedEventCard({
   onArchive: () => void;
   onDelete: () => void; 
   onOpenEngine: (tab?: "features" | "fields" | "attendees" | "pitches" | "meetings" | "tombola" | "regie" | "links") => void; 
+  onChangePublication: (status: string) => void;
 }) {
   const prog = typeof ev.program === 'string' ? JSON.parse(ev.program) : ev.program;
   const hasProgram = prog && prog.length > 0;
   const features = typeof ev.features_config === 'string' ? JSON.parse(ev.features_config) : (ev.features_config || {});
   const activeFeaturesCount = Object.values(features).filter((f: any) => f?.enabled).length;
   const attendeesCount = ev.attendees_count || 0;
+  const orgName = ev.organization_name || (Number(ev.organization_id || 1) === 1 ? "MDIV Network" : `Organisation #${ev.organization_id}`);
+  const isExternalOrg = Number(ev.organization_id || 1) !== 1;
+  const pubStatus = ev.publication_status || "published";
 
   return (
     <div className="luxe-card p-4 rounded-sm flex flex-col md:flex-row gap-4 md:items-center group border border-border/40 hover:border-gold/30 transition-all">
@@ -1036,13 +1104,39 @@ function EnhancedEventCard({
 
       <div className="flex-1 min-w-0">
         <div className="flex flex-wrap items-center gap-2 mb-1.5">
-          <span className="px-1.5 py-0.5 bg-muted rounded-sm text-[10px] uppercase tracking-wider text-muted-foreground">{ev.type}</span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase tracking-wider border ${
+              isExternalOrg
+                ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                : "bg-gold/10 text-gold border-gold/25"
+            }`}
+            title="Organisme propriétaire"
+          >
+            <Building2 size={10} /> Organisme : {orgName}
+          </span>
+          <select
+            value={pubStatus}
+            onChange={(e) => onChangePublication(e.target.value)}
+            aria-label="Statut de publication"
+            className={`px-1.5 py-0.5 rounded-sm text-[10px] font-semibold uppercase tracking-wider border outline-none cursor-pointer ${
+              pubStatus === "published"
+                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                : pubStatus === "pending_review"
+                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                : "bg-muted text-muted-foreground border-border"
+            }`}
+          >
+            <option value="published">Publié</option>
+            <option value="pending_review">En attente</option>
+            <option value="draft">Brouillon</option>
+            <option value="archived">Archivé</option>
+          </select>
           {ev.price && <span className="px-1.5 py-0.5 bg-gold/10 rounded-sm text-[10px] uppercase tracking-wider text-gold">{ev.price}</span>}
           {hasProgram && <span className="px-1.5 py-0.5 bg-green-500/10 rounded-sm text-[10px] uppercase tracking-wider text-green-400">Programme ✓</span>}
           <span className="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 rounded-sm text-[10px] uppercase tracking-wider font-mono">
             {activeFeaturesCount} module{activeFeaturesCount > 1 ? "s" : ""}
           </span>
-          <h3 className="font-medium text-base truncate">{ev.title}</h3>
+          <h3 className="font-medium text-base truncate w-full sm:w-auto">{ev.title}</h3>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">

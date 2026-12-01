@@ -20,35 +20,76 @@ if ($action === 'videos') {
     exit();
 }
 
+if ($action === 'event_stats') {
+    $eventId = intval($_GET['event_id'] ?? ($_GET['id'] ?? 0));
+    if ($eventId <= 0) { http_response_code(400); echo json_encode(['success' => false, 'error' => 'event_id requis']); exit(); }
+    $st = $pdo->prepare("SELECT id, max_attendees, is_registration_open, status, publication_status FROM events WHERE id = ? LIMIT 1");
+    $st->execute([$eventId]);
+    $ev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$ev || (($ev['publication_status'] ?? 'published') !== 'published')) {
+        http_response_code(404); echo json_encode(['success' => false, 'error' => 'Événement introuvable']); exit();
+    }
+    $validCount = 0;
+    try {
+        $stC = $pdo->prepare("SELECT COUNT(*) FROM event_attendees WHERE event_id = ? AND status NOT IN ('cancelled','rejected','abandoned')");
+        $stC->execute([$eventId]);
+        $validCount = (int)$stC->fetchColumn();
+    } catch (Throwable $t) {}
+    $maxAtt = !empty($ev['max_attendees']) ? intval($ev['max_attendees']) : null;
+    $remaining = $maxAtt !== null ? max(0, $maxAtt - $validCount) : null;
+    echo json_encode([
+        'success' => true,
+        'data' => [
+            'event_id' => $eventId,
+            'attendees_count' => $validCount,
+            'max_attendees' => $maxAtt,
+            'remaining_seats' => $remaining,
+            'is_full' => $maxAtt !== null ? ($validCount >= $maxAtt) : false,
+            'is_registration_open' => !isset($ev['is_registration_open']) || intval($ev['is_registration_open']) !== 0,
+            'publication_status' => $ev['publication_status'] ?? 'published',
+            'updated_at' => date('c'),
+        ]
+    ]);
+    exit();
+}
+
 if ($action === 'events') {
     $type = isset($_GET['type']) ? $_GET['type'] : null;
     $typeFilter = $type ? " AND e.type = " . $pdo->quote($type) : "";
     
-    // Vérification résiliente de la présence de la table event_attendees
+    // Vérification résiliente de la présence de la table event_attendees & colonne publication_status
     $hasAttendees = false;
+    try { $pdo->query("SELECT 1 FROM event_attendees LIMIT 1"); $hasAttendees = true; } catch (Throwable $t) {}
+    $hasPubCol = false;
     try {
-        $pdo->query("SELECT 1 FROM event_attendees LIMIT 1");
-        $hasAttendees = true;
+        $stC = $pdo->query("SHOW COLUMNS FROM `events` LIKE 'publication_status'");
+        $hasPubCol = (bool)($stC && $stC->fetch());
     } catch (Throwable $t) {}
 
+    $pubFilter = $hasPubCol ? " AND (e.publication_status = 'published' OR e.publication_status IS NULL)" : "";
+
     $countSubquery = $hasAttendees 
-        ? "(SELECT COUNT(*) FROM event_attendees ea WHERE ea.event_id = e.id AND ea.status != 'cancelled') as attendees_count"
+        ? "(SELECT COUNT(*) FROM event_attendees ea WHERE ea.event_id = e.id AND ea.status NOT IN ('cancelled','rejected','abandoned')) as attendees_count"
         : "0 as attendees_count";
 
-    // upcoming
-    $stmtUp = $pdo->query("SELECT e.*, $countSubquery FROM events e WHERE e.date >= NOW() $typeFilter ORDER BY e.date ASC");
+    // upcoming (uniquement publiés et non archivés)
+    $stmtUp = $pdo->query("SELECT e.*, $countSubquery FROM events e WHERE e.date >= NOW() AND (e.status IS NULL OR e.status != 'archived') $pubFilter $typeFilter ORDER BY e.date ASC");
     $upcoming = $stmtUp->fetchAll();
     
     // past
-    $stmtPast = $pdo->query("SELECT e.*, $countSubquery FROM events e WHERE e.date < NOW() $typeFilter ORDER BY e.date DESC");
+    $stmtPast = $pdo->query("SELECT e.*, $countSubquery FROM events e WHERE e.date < NOW() $pubFilter $typeFilter ORDER BY e.date DESC");
     $past = $stmtPast->fetchAll();
     
-    // Décodage de features_config et conversion de attendees_count
     foreach ($upcoming as &$ev) {
         if (isset($ev['features_config']) && is_string($ev['features_config'])) {
             $ev['features_config'] = json_decode($ev['features_config'], true) ?: [];
         }
         $ev['attendees_count'] = intval($ev['attendees_count'] ?? 0);
+        $maxAtt = !empty($ev['max_attendees']) ? intval($ev['max_attendees']) : null;
+        $ev['max_attendees'] = $maxAtt;
+        $ev['remaining_seats'] = $maxAtt !== null ? max(0, $maxAtt - $ev['attendees_count']) : null;
+        $ev['is_full'] = $maxAtt !== null ? ($ev['attendees_count'] >= $maxAtt) : false;
+        $ev['is_registration_open'] = !isset($ev['is_registration_open']) || intval($ev['is_registration_open']) !== 0;
     }
     unset($ev);
 
@@ -57,6 +98,10 @@ if ($action === 'events') {
             $ev['features_config'] = json_decode($ev['features_config'], true) ?: [];
         }
         $ev['attendees_count'] = intval($ev['attendees_count'] ?? 0);
+        $maxAtt = !empty($ev['max_attendees']) ? intval($ev['max_attendees']) : null;
+        $ev['max_attendees'] = $maxAtt;
+        $ev['remaining_seats'] = $maxAtt !== null ? max(0, $maxAtt - $ev['attendees_count']) : null;
+        $ev['is_full'] = $maxAtt !== null ? ($ev['attendees_count'] >= $maxAtt) : false;
     }
     unset($ev);
 

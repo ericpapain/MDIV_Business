@@ -19,9 +19,14 @@ export function handleHttpError(res: http.ServerResponse, error: any) {
     });
   }
 
+  const statusCode =
+    typeof error?.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 600
+      ? error.statusCode
+      : 500;
   const message = error?.message || 'Erreur interne du serveur.';
-  return sendJson(res, 500, {
+  return sendJson(res, statusCode, {
     success: false,
+    ...(error?.code ? { code: error.code } : {}),
     error: message,
   });
 }

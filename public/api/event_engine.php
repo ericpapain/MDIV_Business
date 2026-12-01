@@ -13,8 +13,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/rbac.php';
 
 $pdo = get_db_connection();
+ensure_rbac_tables($pdo);
 
 // Auto-initialisation dédiée et garantie pour les tables et colonnes de la Tombola
 function ensure_tombola_tables(PDO $pdo) {
@@ -351,7 +353,121 @@ if (!is_dir($upload_dir)) {
     @mkdir($upload_dir, 0755, true);
 }
 
+// =========================================================================
+// GARDE DE SÉCURITÉ RBAC & ISOLATION MULTI-ORGANISATIONS (PRODUCTION PHP)
+// =========================================================================
+$rbacProtectedMap = [
+    'update_features'            => ['type' => 'event_module', 'key' => 'catalog',       'perm' => 'edit'],
+    'duplicate_event'            => ['type' => 'general',      'key' => 'events',        'perm' => 'create'],
+    'archive_event'              => ['type' => 'general',      'key' => 'events',        'perm' => 'edit'],
+    'get_custom_fields'          => ['type' => 'event_module', 'key' => 'custom_fields', 'perm' => 'view'],
+    'save_custom_field'          => ['type' => 'event_module', 'key' => 'custom_fields', 'perm' => 'edit'],
+    'delete_custom_field'        => ['type' => 'event_module', 'key' => 'custom_fields', 'perm' => 'delete'],
+    'duplicate_custom_field'     => ['type' => 'event_module', 'key' => 'custom_fields', 'perm' => 'create'],
+    'reorder_custom_fields'      => ['type' => 'event_module', 'key' => 'custom_fields', 'perm' => 'edit'],
+    'get_attendees'              => ['type' => 'event_module', 'key' => 'attendees_crm', 'perm' => 'view'],
+    'export_attendees'           => ['type' => 'event_module', 'key' => 'attendees_crm', 'perm' => 'export'],
+    'delete_attendee'            => ['type' => 'event_module', 'key' => 'attendees_crm', 'perm' => 'delete'],
+    'check_in'                   => ['type' => 'event_module', 'key' => 'attendees_crm', 'perm' => 'edit'],
+    'get_pitches'                => ['type' => 'event_module', 'key' => 'pitches',       'perm' => 'view'],
+    'moderate_pitch'             => ['type' => 'event_module', 'key' => 'pitches',       'perm' => 'edit'],
+    'reorder_pitches'            => ['type' => 'event_module', 'key' => 'pitches',       'perm' => 'edit'],
+    'create_meeting_slot'        => ['type' => 'event_module', 'key' => 'b2b_meetings',  'perm' => 'create'],
+    'delete_meeting_slot'        => ['type' => 'event_module', 'key' => 'b2b_meetings',  'perm' => 'delete'],
+    'cancel_meeting'             => ['type' => 'event_module', 'key' => 'b2b_meetings',  'perm' => 'edit'],
+    'get_meeting_bookings'       => ['type' => 'event_module', 'key' => 'b2b_meetings',  'perm' => 'view'],
+    'get_tombola_config'         => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'view'],
+    'get_tombola_prizes'         => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'view'],
+    'save_tombola_prize'         => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'edit'],
+    'delete_tombola_prize'       => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'delete'],
+    'toggle_tombola_prize_status'=> ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'edit'],
+    'reorder_tombola_prizes'     => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'edit'],
+    'draw_tombola'               => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'edit'],
+    'execute_tombola_draw'       => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'edit'],
+    'reset_tombola_draws'        => ['type' => 'event_module', 'key' => 'tombola',       'perm' => 'delete'],
+    'update_live_state'          => ['type' => 'event_module', 'key' => 'live_regie',    'perm' => 'edit'],
+    'init_schema'                => ['type' => 'admin_only',   'key' => 'admin',         'perm' => 'edit'],
+    'migrate_tables'             => ['type' => 'admin_only',   'key' => 'admin',         'perm' => 'edit'],
+];
+
+$rbacActor = null;
+if (isset($rbacProtectedMap[$action])) {
+    $rule = $rbacProtectedMap[$action];
+    if ($rule['type'] === 'admin_only') {
+        $rbacActor = require_mdiv_admin($pdo);
+    } else {
+        $rbacActor = require_rbac_actor($pdo);
+        $perm = $rule['perm'];
+        if ($action === 'save_custom_field' && empty($data['id']) && empty($data['field']['id'])) $perm = 'create';
+        if ($action === 'save_tombola_prize' && empty($data['id'])) $perm = 'create';
+        if ($rule['type'] === 'general') {
+            assert_general_permission($pdo, $rbacActor, $rule['key'], $perm);
+        } else {
+            assert_event_module_permission($pdo, $rbacActor, $rule['key'], $perm);
+        }
+
+        // Résolution fiable de l'event_id cible (empêche tout IDOR inter-organisations)
+        $targetEventId = intval($_GET['event_id'] ?? ($data['event_id'] ?? 0));
+        if ($targetEventId <= 0 && in_array($action, ['duplicate_event', 'archive_event', 'update_features'])) {
+            $targetEventId = intval($data['id'] ?? ($_GET['id'] ?? 0));
+        }
+        if ($targetEventId <= 0 && $action === 'delete_attendee') {
+            $aid = intval($data['attendee_id'] ?? ($data['id'] ?? ($_GET['id'] ?? 0)));
+            $stTmp = $pdo->prepare("SELECT event_id FROM event_attendees WHERE id = ?"); $stTmp->execute([$aid]);
+            $targetEventId = intval($stTmp->fetchColumn());
+        }
+        if ($targetEventId <= 0 && $action === 'delete_custom_field') {
+            $fid = intval($data['field_id'] ?? ($data['id'] ?? ($_GET['id'] ?? 0)));
+            $stTmp = $pdo->prepare("SELECT event_id FROM event_custom_fields WHERE id = ?"); $stTmp->execute([$fid]);
+            $targetEventId = intval($stTmp->fetchColumn());
+        }
+        if ($targetEventId <= 0 && $action === 'moderate_pitch') {
+            $pid = intval($data['pitch_id'] ?? ($data['id'] ?? 0));
+            $stTmp = $pdo->prepare("SELECT event_id FROM event_pitches WHERE id = ?"); $stTmp->execute([$pid]);
+            $targetEventId = intval($stTmp->fetchColumn());
+        }
+        if ($targetEventId <= 0 && in_array($action, ['delete_tombola_prize', 'toggle_tombola_prize_status'])) {
+            $pzid = intval($data['prize_id'] ?? ($data['id'] ?? ($_GET['id'] ?? 0)));
+            $stTmp = $pdo->prepare("SELECT event_id FROM event_tombola_prizes WHERE id = ?"); $stTmp->execute([$pzid]);
+            $targetEventId = intval($stTmp->fetchColumn());
+        }
+        if ($targetEventId <= 0 && $action === 'check_in' && !empty($data['ticket_code'])) {
+            $stTmp = $pdo->prepare("SELECT event_id FROM event_attendees WHERE ticket_code = ?"); $stTmp->execute([trim($data['ticket_code'])]);
+            $targetEventId = intval($stTmp->fetchColumn());
+        }
+        if ($targetEventId > 0) {
+            assert_event_ownership($pdo, $rbacActor, $targetEventId);
+        }
+    }
+}
+
 try {
+    // 0. COMPTEUR PUBLIC TEMPS RÉEL (SANS PII)
+    if ($action === 'get_public_stats') {
+        $id = intval($_GET['event_id'] ?? ($_GET['id'] ?? 0));
+        if ($id <= 0) throw new Exception("event_id requis");
+        $st = $pdo->prepare("SELECT id, max_attendees, is_registration_open, status, publication_status FROM events WHERE id = ? LIMIT 1");
+        $st->execute([$id]);
+        $ev = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$ev || (($ev['publication_status'] ?? 'published') !== 'published')) {
+            http_response_code(404); echo json_encode(['success' => false, 'error' => 'Événement introuvable']); exit();
+        }
+        $stC = $pdo->prepare("SELECT COUNT(*) FROM event_attendees WHERE event_id = ? AND status NOT IN ('cancelled','rejected','abandoned')");
+        $stC->execute([$id]);
+        $validCount = (int)$stC->fetchColumn();
+        $maxAtt = !empty($ev['max_attendees']) ? intval($ev['max_attendees']) : null;
+        echo json_encode(['success' => true, 'data' => [
+            'event_id' => $id,
+            'attendees_count' => $validCount,
+            'max_attendees' => $maxAtt,
+            'remaining_seats' => $maxAtt !== null ? max(0, $maxAtt - $validCount) : null,
+            'is_full' => $maxAtt !== null ? ($validCount >= $maxAtt) : false,
+            'is_registration_open' => !isset($ev['is_registration_open']) || intval($ev['is_registration_open']) !== 0,
+            'publication_status' => $ev['publication_status'] ?? 'published',
+        ]]);
+        exit();
+    }
+
     // 1. DÉTAIL D'UN ÉVÉNEMENT & CHAMPS
     if ($action === 'get_event') {
         $id = intval($_GET['id'] ?? ($data['id'] ?? 0));
@@ -365,6 +481,29 @@ try {
             echo json_encode(['success' => false, 'error' => "Événement non trouvé"]);
             exit();
         }
+        $pubStatus = $event['publication_status'] ?? (($event['status'] ?? '') === 'archived' ? 'archived' : 'published');
+        if ($pubStatus !== 'published') {
+            $authCheck = resolve_rbac_actor($pdo);
+            $act = $authCheck['actor'] ?? null;
+            if (!$act) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'error' => "Événement non publié ou privé"]);
+                exit();
+            }
+            if ($act['account_type'] === 'business_user' && intval($event['organization_id'] ?? 1) !== intval($act['organization_id'])) {
+                http_response_code(403);
+                echo json_encode(['success' => false, 'code' => 'TENANT_ISOLATION_VIOLATION', 'error' => "Accès refusé à cet événement"]);
+                exit();
+            }
+        }
+        $stCnt = $pdo->prepare("SELECT COUNT(*) FROM event_attendees WHERE event_id = ? AND status NOT IN ('cancelled','rejected','abandoned')");
+        $stCnt->execute([$id]);
+        $event['attendees_count'] = (int)$stCnt->fetchColumn();
+        $maxAtt = !empty($event['max_attendees']) ? intval($event['max_attendees']) : null;
+        $event['max_attendees'] = $maxAtt;
+        $event['remaining_seats'] = $maxAtt !== null ? max(0, $maxAtt - $event['attendees_count']) : null;
+        $event['is_full'] = $maxAtt !== null ? ($event['attendees_count'] >= $maxAtt) : false;
+        $event['is_registration_open'] = !isset($event['is_registration_open']) || intval($event['is_registration_open']) !== 0;
 
         if (!empty($event['features_config']) && is_string($event['features_config'])) {
             $event['features_config'] = json_decode($event['features_config'], true);
@@ -545,6 +684,19 @@ try {
         $event = $stmtEvt->fetch(PDO::FETCH_ASSOC);
         if (!$event) throw new Exception("Événement introuvable");
 
+        // Contrôle publication & ouverture des inscriptions
+        $pubStatus = $event['publication_status'] ?? (($event['status'] ?? '') === 'archived' ? 'archived' : 'published');
+        if ($pubStatus !== 'published') {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'error' => "Les inscriptions ne sont pas ouvertes pour un événement non publié."]);
+            exit();
+        }
+        if (isset($event['is_registration_open']) && intval($event['is_registration_open']) === 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => "Les inscriptions pour cet événement sont actuellement fermées."]);
+            exit();
+        }
+
         $firstName = trim($data['first_name'] ?? '');
         $lastName = trim($data['last_name'] ?? '');
         $email = strtolower(trim($data['email'] ?? ''));
@@ -561,6 +713,26 @@ try {
 
         if (empty($firstName) || empty($lastName)) throw new Exception("Le nom et le prénom sont obligatoires.");
         if (empty($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new Exception("Adresse e-mail valide requise.");
+
+        // Contrôle doublon (même email déjà inscrit activement)
+        $stmtDup = $pdo->prepare("SELECT id FROM event_attendees WHERE event_id = ? AND LOWER(TRIM(email)) = ? AND status NOT IN ('cancelled','rejected','abandoned') LIMIT 1");
+        $stmtDup->execute([$eventId, $email]);
+        if ($stmtDup->fetch()) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'error' => "Cette adresse e-mail est déjà inscrite à cet événement."]);
+            exit();
+        }
+
+        // Contrôle capacité maximale (max_attendees)
+        if (!empty($event['max_attendees']) && intval($event['max_attendees']) > 0) {
+            $stmtCap = $pdo->prepare("SELECT COUNT(*) FROM event_attendees WHERE event_id = ? AND status NOT IN ('cancelled','rejected','abandoned')");
+            $stmtCap->execute([$eventId]);
+            if ((int)$stmtCap->fetchColumn() >= intval($event['max_attendees'])) {
+                http_response_code(409);
+                echo json_encode(['success' => false, 'error' => "Désolé, cet événement est complet."]);
+                exit();
+            }
+        }
 
         // Traitement de la Photo (Base64)
         $photoUrl = null;

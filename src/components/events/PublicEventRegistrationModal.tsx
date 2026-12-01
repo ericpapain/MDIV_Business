@@ -2,7 +2,7 @@
 // Formulaire d'inscription dynamique public connecté au MDIV EVENT ENGINE
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { EventCustomField, RegistrationPayload, RegistrationResult } from '@/types/eventEngine';
 import { EventRegistrationConfirmation } from './EventRegistrationConfirmation';
 import { 
@@ -17,6 +17,8 @@ interface PublicEventRegistrationModalProps {
   eventId: number;
   isOpen: boolean;
   onClose: () => void;
+  embedded?: boolean;
+  onRegistered?: () => void;
 }
 
 const isTruthyBool = (val: any): boolean => val === true || val === 1 || val === '1' || val === 'true';
@@ -24,8 +26,11 @@ const isTruthyBool = (val: any): boolean => val === true || val === 1 || val ===
 export function PublicEventRegistrationModal({
   eventId,
   isOpen,
-  onClose
+  onClose,
+  embedded = false,
+  onRegistered,
 }: PublicEventRegistrationModalProps) {
+  const queryClient = useQueryClient();
   const [formData, setFormData] = useState({
     first_name: "",
     last_name: "",
@@ -182,6 +187,11 @@ export function PublicEventRegistrationModal({
         }
       };
       setRegistrationResult(resultWithAttendee);
+      queryClient.invalidateQueries({ queryKey: ['home-agenda-live-stats', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['public-event-stats', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['public-event-details', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['public-events-all'] });
+      onRegistered?.();
       toast.success("Votre inscription a bien été prise en compte !");
     } catch (err: any) {
       toast.error(err.message || "Erreur réseau lors de l'inscription.");
@@ -192,13 +202,19 @@ export function PublicEventRegistrationModal({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto">
-      <div className="bg-card border border-border rounded-3xl w-full max-w-2xl p-6 md:p-8 shadow-2xl relative my-8 animate-scale-in max-h-[90vh] overflow-y-auto">
-        {/* Bouton Fermer */}
+  const content = (
+    <div
+      className={
+        embedded
+          ? 'bg-[#0c1015] border border-gold/35 rounded-2xl w-full p-5 sm:p-7 shadow-2xl relative'
+          : 'bg-card border border-border rounded-3xl w-full max-w-2xl p-6 md:p-8 shadow-2xl relative my-8 animate-scale-in max-h-[90vh] overflow-y-auto'
+      }
+    >
+        {/* Bouton Fermer / Réduire */}
         <button
           type="button"
           onClick={onClose}
+          title={embedded ? 'Revenir au résumé de réservation' : 'Fermer'}
           className="absolute top-5 right-5 w-8 h-8 rounded-full bg-muted/60 text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors cursor-pointer"
         >
           <X size={18} />
@@ -613,6 +629,15 @@ export function PublicEventRegistrationModal({
           </form>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 overflow-y-auto">
+      {content}
     </div>
   );
 }
