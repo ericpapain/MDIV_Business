@@ -2,7 +2,7 @@
 // Matrice granulaire des 17 permissions générales + 8 modules événementiels + 5 actions
 
 import React from 'react';
-import { Shield, Calendar, CheckSquare, Square, Lock, Info } from 'lucide-react';
+import { Shield, Calendar, CheckSquare, Square, Lock, Info, Eye, PlusCircle, Pencil, Trash2, Download } from 'lucide-react';
 import {
   GENERAL_PERMISSIONS_CATALOG,
   EVENT_MODULES_CATALOG,
@@ -20,12 +20,18 @@ interface PermissionsMatrixEditorProps {
   readOnly?: boolean;
 }
 
-const ACTION_COLUMNS: { key: PermissionAction; field: keyof PermissionFlags; label: string; short: string }[] = [
-  { key: 'view', field: 'can_view', label: 'Consultation', short: 'Voir' },
-  { key: 'create', field: 'can_create', label: 'Création', short: 'Créer' },
-  { key: 'edit', field: 'can_edit', label: 'Modification', short: 'Éditer' },
-  { key: 'delete', field: 'can_delete', label: 'Suppression', short: 'Suppr.' },
-  { key: 'export', field: 'can_export', label: 'Exportation', short: 'Export' },
+const ACTION_COLUMNS: {
+  key: PermissionAction;
+  field: keyof PermissionFlags;
+  label: string;
+  short: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+}[] = [
+  { key: 'view', field: 'can_view', label: 'Consultation', short: 'Voir', icon: Eye },
+  { key: 'create', field: 'can_create', label: 'Création', short: 'Créer', icon: PlusCircle },
+  { key: 'edit', field: 'can_edit', label: 'Modification', short: 'Éditer', icon: Pencil },
+  { key: 'delete', field: 'can_delete', label: 'Suppression', short: 'Suppr.', icon: Trash2 },
+  { key: 'export', field: 'can_export', label: 'Exportation', short: 'Export', icon: Download },
 ];
 
 export function PermissionsMatrixEditor({ value, onChange, readOnly = false }: PermissionsMatrixEditorProps) {
@@ -127,15 +133,24 @@ export function PermissionsMatrixEditor({ value, onChange, readOnly = false }: P
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-gold/20 text-[11px] uppercase tracking-wider text-amber-200/90 bg-slate-900/95">
-                <th className="py-3 px-4 font-bold text-amber-200">Rubrique</th>
+            <thead className="sticky top-0 z-10">
+              <tr className="border-b border-gold/30 text-[11px] uppercase tracking-wider bg-[#121720]">
+                <th className="py-3 px-4 font-bold">
+                  <span className="text-amber-300">Rubrique</span>
+                </th>
                 {ACTION_COLUMNS.map((col) => (
-                  <th key={col.key} className="py-3 px-2.5 text-center font-bold text-slate-200 w-24">
-                    {col.label}
+                  <th key={col.key} className="py-3 px-2 text-center font-bold w-24">
+                    <span className="inline-flex flex-col items-center gap-1 text-slate-100">
+                      <col.icon size={13} className="text-gold" />
+                      <span>{col.label}</span>
+                    </span>
                   </th>
                 ))}
-                {!readOnly && <th className="py-3 px-3 text-center font-bold text-amber-300 w-16">Tout</th>}
+                {!readOnly && (
+                  <th className="py-3 px-3 text-center font-bold w-16">
+                    <span className="text-amber-300">Tout</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40 text-xs">
@@ -229,15 +244,24 @@ export function PermissionsMatrixEditor({ value, onChange, readOnly = false }: P
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-gold/20 text-[11px] uppercase tracking-wider text-amber-200/90 bg-slate-900/95">
-                  <th className="py-3 px-4 font-bold text-amber-200">Module Événementiel</th>
+              <thead className="sticky top-0 z-10">
+                <tr className="border-b border-gold/30 text-[11px] uppercase tracking-wider bg-[#121720]">
+                  <th className="py-3 px-4 font-bold">
+                    <span className="text-amber-300">Module Événementiel</span>
+                  </th>
                   {ACTION_COLUMNS.map((col) => (
-                    <th key={col.key} className="py-3 px-2.5 text-center font-bold text-slate-200 w-24">
-                      {col.label}
+                    <th key={col.key} className="py-3 px-2 text-center font-bold w-24">
+                      <span className="inline-flex flex-col items-center gap-1 text-slate-100">
+                        <col.icon size={13} className="text-gold" />
+                        <span>{col.label}</span>
+                      </span>
                     </th>
                   ))}
-                  {!readOnly && <th className="py-3 px-3 text-center font-bold text-amber-300 w-16">Tout</th>}
+                  {!readOnly && (
+                    <th className="py-3 px-3 text-center font-bold w-16">
+                      <span className="text-amber-300">Tout</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/40 text-xs">
