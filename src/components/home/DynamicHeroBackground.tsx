@@ -171,10 +171,9 @@ export function DynamicHeroBackground({ fallbackImage, previewSlides }: DynamicH
         )}
       </AnimatePresence>
 
-      {/* Overlays éditoriaux MDIV garantissant une lisibilité parfaite du texte, boutons et carte Agenda */}
-      <div className="absolute inset-0 pointer-events-none" style={{ background: 'var(--gradient-hero)' }} />
-      <div className="absolute inset-0 bg-gradient-to-r w-full lg:w-3/4 from-background/95 via-background/60 to-transparent pointer-events-none" />
-      <div className="absolute inset-0 bg-gradient-to-t from-background via-transparent to-black/35 pointer-events-none" />
+      {/* Overlays éditoriaux MDIV : contraste parfait sur le texte à gauche tout en laissant respirer les visuels du diaporama */}
+      <div className="absolute inset-0 bg-gradient-to-r from-background/90 via-background/45 to-background/15 pointer-events-none" />
+      <div className="absolute inset-0 bg-gradient-to-t from-background/90 via-transparent to-black/25 pointer-events-none" />
 
       {/* Indicateurs discrets de slides (si > 1 média) + légende facultative */}
       {activeSlides.length > 1 && (

@@ -261,7 +261,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="lg:col-span-5 flex flex-col gap-0 animate-fade-up" style={{ animationDelay: "0.3s" }}>
+          <div className="lg:col-span-5 flex flex-col gap-0 w-full max-w-md lg:ml-auto animate-fade-up" style={{ animationDelay: "0.3s" }}>
             <HomeAgendaCard />
             <AIAppsBlock />
           </div>
