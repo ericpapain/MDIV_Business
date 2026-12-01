@@ -40,7 +40,10 @@ export default function AdminLogin() {
       const data = await res.json();
 
       if (data.success) {
-        login(data.token || 'compliance-test-token', {
+        if (data.token) {
+          localStorage.setItem('mdiv_admin_token', data.token);
+        }
+        login(data.token || '', {
           id: 1,
           name: username || 'Administrateur',
           company_name: 'Direction MDIV Network',

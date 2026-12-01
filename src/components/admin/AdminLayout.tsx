@@ -1,11 +1,13 @@
 import { NavLink, Outlet, Link, useNavigate, useLocation } from "react-router-dom";
-import { LayoutDashboard, Users, Tag, ArrowLeft, Video, Calendar, LogOut, Loader2, Handshake, MessageSquare, Plane, Play, Menu, X, Star, TrendingUp, Cpu, Newspaper, BookOpen, PanelLeftClose, PanelLeftOpen, Coffee, Clock } from "lucide-react";
+import { LayoutDashboard, Users, Tag, ArrowLeft, Video, Calendar, LogOut, Loader2, Handshake, MessageSquare, Plane, Play, Menu, X, Star, TrendingUp, Cpu, Newspaper, BookOpen, PanelLeftClose, PanelLeftOpen, Coffee, Clock, Building2, Film } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 const items = [
   { to: "/admin", label: "Vue d'ensemble", icon: LayoutDashboard, end: true },
+  { to: "/admin/organizations", label: "Organisations & Business", icon: Building2 },
+  { to: "/admin/hero-cms", label: "Gestion du Hero", icon: Film },
   { to: "/admin/blog", label: "Blog & Actualités", icon: BookOpen },
   { to: "/admin/actualites", label: "Actualités Hero", icon: Newspaper },
   { to: "/admin/ai-settings", label: "Modèles & Fournisseurs IA", icon: Cpu },

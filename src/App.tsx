@@ -9,7 +9,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SiteLayout } from "./components/site/SiteLayout";
 import { AdminLayout } from "./components/admin/AdminLayout";
+import { BusinessLayout } from "./components/business/BusinessLayout";
 import { AuthProvider } from "./contexts/AuthContext";
+import { BusinessAuthProvider } from "./contexts/BusinessAuthContext";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { AuthRequiredModal } from "./components/auth/AuthRequiredModal";
 import { AnalyticsTracker } from "./components/analytics/AnalyticsTracker";
@@ -107,8 +109,17 @@ const AdminPerformance = lazyWithRetry(() => import("./pages/admin/AdminPerforma
 const AdminAISettings = lazyWithRetry(() => import("./pages/admin/AdminAISettings"));
 const AdminAIGovernance = lazyWithRetry(() => import("./pages/AdminAIGovernance"));
 const AdminHeroNews = lazyWithRetry(() => import("./pages/admin/AdminHeroNews"));
+const AdminHeroCMS = lazyWithRetry(() => import("./pages/admin/AdminHeroCMS"));
+const AdminOrganizations = lazyWithRetry(() => import("./pages/admin/AdminOrganizations"));
 const AdminBlog = lazyWithRetry(() => import("./pages/admin/AdminBlog"));
 const BlogPost = lazyWithRetry(() => import("./pages/BlogPost"));
+
+// ─── Espace Business Multi-Organisations ──────────────────────────────────────
+const BusinessLogin = lazyWithRetry(() => import("./pages/business/BusinessLogin"));
+const BusinessDashboard = lazyWithRetry(() => import("./pages/business/BusinessDashboard"));
+const BusinessEvents = lazyWithRetry(() => import("./pages/business/BusinessEvents"));
+const BusinessOrganization = lazyWithRetry(() => import("./pages/business/BusinessOrganization"));
+const BusinessSettings = lazyWithRetry(() => import("./pages/business/BusinessSettings"));
 
 // ─── Module Café Rencontre ───────────────────────────────────────────────────
 const PublicCafeRencontrePage = lazyWithRetry(() => import("./pages/cafe-rencontre/PublicCafeRencontrePage"));
@@ -157,6 +168,7 @@ const App = () => (
             <Toaster />
             <Sonner />
             <AuthProvider>
+              <BusinessAuthProvider>
               <BrowserRouter>
                 <AnalyticsTracker />
                 <AuthExplorerListener />
@@ -257,6 +269,8 @@ const App = () => (
                     <Route path="/admin/login" element={<AdminLogin />} />
                     <Route path="/admin" element={<AdminLayout />}>
                         <Route index element={<AdminDashboard />} />
+                        <Route path="organizations" element={<AdminOrganizations />} />
+                        <Route path="hero-cms" element={<AdminHeroCMS />} />
                         <Route path="blog" element={<AdminBlog />} />
                         <Route path="actualites" element={<AdminHeroNews />} />
                         <Route path="performance" element={<AdminPerformance />} />
@@ -278,10 +292,20 @@ const App = () => (
                         <Route path="ai-governance" element={<AdminAIGovernance />} />
                     </Route>
 
+                    {/* 4. Espace Business Organisations (sécurisé par BusinessLayout & /api/business_auth.php) */}
+                    <Route path="/business/login" element={<BusinessLogin />} />
+                    <Route path="/business" element={<BusinessLayout />}>
+                        <Route index element={<BusinessDashboard />} />
+                        <Route path="events" element={<BusinessEvents />} />
+                        <Route path="organization" element={<BusinessOrganization />} />
+                        <Route path="settings" element={<BusinessSettings />} />
+                    </Route>
+
                     <Route path="*" element={<NotFound />} />
                   </Routes>
                 </Suspense>
               </BrowserRouter>
+              </BusinessAuthProvider>
             </AuthProvider>
           </TooltipProvider>
         </QueryClientProvider>

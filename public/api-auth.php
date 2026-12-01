@@ -12,6 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once 'api-config.php';
+require_once __DIR__ . '/api/config.php';
 session_start();
 
 $data = json_decode(file_get_contents("php://input"));
@@ -46,7 +47,24 @@ if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         session_regenerate_id(true);
         $_SESSION['admin_logged_in'] = true;
         $_SESSION['admin_id'] = $admin['id'];
-        echo json_encode(['success' => true, 'message' => 'Connexion réussie']);
+        $_SESSION['admin_username'] = $username;
+
+        $jwtToken = generate_jwt([
+            'account_type' => 'mdiv_admin',
+            'admin_id' => intval($admin['id']),
+            'username' => $username,
+            'email' => $username,
+            'organization_id' => 1,
+            'role' => 'MDIV_ADMIN',
+        ]);
+        setcookie('mdiv_admin_jwt', $jwtToken, [
+            'expires' => time() + 86400 * 7,
+            'path' => '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+
+        echo json_encode(['success' => true, 'token' => $jwtToken, 'account_type' => 'mdiv_admin', 'message' => 'Connexion réussie']);
     } else {
         http_response_code(401);
         echo json_encode(['success' => false, 'message' => 'Identifiants incorrects']);
@@ -56,6 +74,7 @@ if ($action === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
 if ($action === 'logout') {
     session_destroy();
+    setcookie('mdiv_admin_jwt', '', ['expires' => time() - 3600, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
     echo json_encode(['success' => true, 'message' => 'Déconnexion réussie']);
     exit();
 }

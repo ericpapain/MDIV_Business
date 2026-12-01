@@ -331,37 +331,109 @@ export class EventService {
     saveDb();
   }
 
-  // --- 1. Gestion des événements ---
-  getEvents(typeFilter?: string) {
+  // --- 1. Gestion des événements (Multi-organisations & Compteurs réels) ---
+  private isValidAttendeeStatus(status?: string): boolean {
+    const s = String(status || 'registered').toLowerCase();
+    return s !== 'cancelled' && s !== 'rejected' && s !== 'abandoned';
+  }
+
+  private enrichEventItem(e: any, db: any) {
+    const attendees = db.event_attendees || [];
+    const orgs = db.organizations || [];
+    const orgId = Number(e.organization_id || 1);
+    const org = orgs.find((o: any) => Number(o.id) === orgId);
+    const validCount = attendees.filter(
+      (a: any) => Number(a.event_id) === Number(e.id) && this.isValidAttendeeStatus(a.status)
+    ).length;
+    const maxAtt = e.max_attendees != null && Number(e.max_attendees) > 0 ? Number(e.max_attendees) : null;
+    const remaining = maxAtt !== null ? Math.max(0, maxAtt - validCount) : null;
+    const pubStatus = e.publication_status || (e.status === 'archived' ? 'archived' : 'published');
+
+    return {
+      ...e,
+      organization_id: orgId,
+      organization_name: org?.name || (orgId === 1 ? 'MDIV Network' : `Organisation #${orgId}`),
+      organization_logo: org?.logo_url || null,
+      publication_status: pubStatus,
+      attendees_count: validCount,
+      max_attendees: maxAtt,
+      remaining_seats: remaining,
+      is_full: maxAtt !== null ? validCount >= maxAtt : false,
+      is_registration_open: e.is_registration_open !== 0 && e.is_registration_open !== false,
+    };
+  }
+
+  getEvents(typeFilter?: string, options?: { includeUnpublished?: boolean; organizationId?: number }) {
     this.ensureDbCollections();
     const db = getDb();
     let all = db.events || [];
+
+    if (options?.organizationId !== undefined) {
+      all = all.filter((e: any) => Number(e.organization_id || 1) === Number(options.organizationId));
+    }
+
+    if (!options?.includeUnpublished) {
+      all = all.filter((e: any) => {
+        const pub = e.publication_status || (e.status === 'archived' ? 'archived' : 'published');
+        return pub === 'published';
+      });
+    }
+
     if (typeFilter) {
       all = all.filter((e: any) => e.type === typeFilter);
     }
-    const attendees = db.event_attendees || [];
-    const enriched = all.map((e: any) => ({
-      ...e,
-      attendees_count: attendees.filter((a: any) => Number(a.event_id) === Number(e.id)).length
-    }));
+
+    const enriched = all.map((e: any) => this.enrichEventItem(e, db));
 
     const now = new Date();
-    const upcoming = enriched.filter((e: any) => new Date(e.date) >= now).sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
-    const past = enriched.filter((e: any) => new Date(e.date) < now).sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const upcoming = enriched
+      .filter((e: any) => new Date(e.date) >= now && e.status !== 'archived' && e.publication_status !== 'archived')
+      .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const past = enriched
+      .filter((e: any) => new Date(e.date) < now || e.status === 'archived' || e.publication_status === 'archived')
+      .sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime());
     return { upcoming, past };
   }
 
-  getEventById(id: number) {
+  getEventsByOrganization(organizationId: number, includeUnpublished = true) {
+    return this.getEvents(undefined, { organizationId, includeUnpublished });
+  }
+
+  getEventPublicStats(eventId: number) {
+    this.ensureDbCollections();
+    const db = getDb();
+    const event = (db.events || []).find((e: any) => Number(e.id) === Number(eventId));
+    if (!event) return null;
+    const enriched = this.enrichEventItem(event, db);
+    // Ne jamais exposer les identités des inscrits ni des données internes
+    return {
+      event_id: Number(enriched.id),
+      attendees_count: enriched.attendees_count,
+      max_attendees: enriched.max_attendees,
+      remaining_seats: enriched.remaining_seats,
+      is_full: enriched.is_full,
+      is_registration_open: enriched.is_registration_open,
+      publication_status: enriched.publication_status,
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  getEventById(id: number, allowUnpublished = false) {
     this.ensureDbCollections();
     const db = getDb();
     const event = (db.events || []).find((e: any) => Number(e.id) === Number(id));
     if (!event) return null;
 
+    const pub = event.publication_status || (event.status === 'archived' ? 'archived' : 'published');
+    if (!allowUnpublished && pub !== 'published') {
+      return null;
+    }
+
     const customFields = (db.event_custom_fields || [])
       .filter((f: any) => Number(f.event_id) === Number(id) && f.is_active)
       .sort((a: any, b: any) => (a.sort_order || 0) - (b.sort_order || 0));
 
-    return { ...event, custom_fields: customFields };
+    return { ...this.enrichEventItem(event, db), custom_fields: customFields };
   }
 
   saveEvent(data: any) {
@@ -372,19 +444,31 @@ export class EventService {
     if (data.id) {
       const idx = db.events.findIndex((e: any) => Number(e.id) === Number(data.id));
       if (idx !== -1) {
+        const current = db.events[idx];
         db.events[idx] = {
-          ...db.events[idx],
+          ...current,
           ...data,
+          organization_id: data.organization_id !== undefined ? Number(data.organization_id) : Number(current.organization_id || 1),
+          publication_status: data.publication_status || current.publication_status || 'published',
+          max_attendees: data.max_attendees !== undefined
+            ? (data.max_attendees === '' || data.max_attendees === null ? null : Number(data.max_attendees))
+            : current.max_attendees ?? null,
+          is_registration_open: data.is_registration_open !== undefined
+            ? (data.is_registration_open === false || data.is_registration_open === 0 ? 0 : 1)
+            : (current.is_registration_open ?? 1),
           updated_at: new Date().toISOString()
         };
         saveDb();
-        return db.events[idx];
+        return this.enrichEventItem(db.events[idx], db);
       }
     }
 
     const nextId = db.events.length > 0 ? Math.max(...db.events.map((e: any) => Number(e.id) || 0)) + 1 : 1;
     const newEvent = {
       id: nextId,
+      organization_id: data.organization_id ? Number(data.organization_id) : 1,
+      created_by_user_id: data.created_by_user_id ? Number(data.created_by_user_id) : null,
+      publication_status: data.publication_status || "published",
       title: data.title || "Nouvel Événement",
       title_en: data.title_en || "",
       date: data.date || new Date().toISOString(),
@@ -398,19 +482,20 @@ export class EventService {
       event_code: data.event_code || `EVT${nextId}`,
       status: "upcoming",
       max_attendees: data.max_attendees ? Number(data.max_attendees) : null,
-      is_registration_open: data.is_registration_open ?? 1,
+      is_registration_open: data.is_registration_open === false || data.is_registration_open === 0 ? 0 : 1,
       features_config: data.features_config || {
         online_registration: { enabled: true, version: "1.0.0", settings: {} },
         digital_badge: { enabled: true, version: "1.0.0", settings: {} },
         crm_auto_sync: { enabled: true, version: "1.0.0", settings: {} }
       },
       program: data.program || [],
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
     };
 
     db.events.push(newEvent);
     saveDb();
-    return newEvent;
+    return this.enrichEventItem(newEvent, db);
   }
 
   deleteEvent(id: number) {
@@ -585,13 +670,58 @@ export class EventService {
 
     const event = (db.events || []).find((e: any) => Number(e.id) === Number(payload.event_id));
     if (!event) {
-      throw new Error(`Événement #${payload.event_id} introuvable.`);
+      throw Object.assign(new Error(`Événement #${payload.event_id} introuvable.`), { statusCode: 404 });
     }
 
-    // Contrôle jauge max
-    const existingAttendees = (db.event_attendees || []).filter((a: any) => Number(a.event_id) === Number(payload.event_id) && a.status !== 'cancelled');
-    if (event.max_attendees && existingAttendees.length >= event.max_attendees) {
-      throw new Error(`Désolé, la jauge maximale de cet événement (${event.max_attendees} places) est atteinte.`);
+    // 1. Contrôle statut de publication (un événement privé/brouillon/archivé n'est jamais ouvert publiquement)
+    const pubStatus = event.publication_status || (event.status === 'archived' ? 'archived' : 'published');
+    if (pubStatus !== 'published') {
+      throw Object.assign(new Error("Les inscriptions ne sont pas accessibles pour cet événement (non publié)."), { statusCode: 403 });
+    }
+
+    // 2. Contrôle ouverture des inscriptions
+    if (event.is_registration_open === 0 || event.is_registration_open === false) {
+      throw Object.assign(new Error("Les inscriptions pour cet événement sont actuellement fermées."), { statusCode: 400 });
+    }
+
+    // 3. Validation champs de base
+    const firstName = String(payload.first_name || '').trim();
+    const lastName = String(payload.last_name || '').trim();
+    const cleanEmail = String(payload.email || '').trim().toLowerCase();
+    if (!firstName || !lastName) {
+      throw Object.assign(new Error("Le nom et le prénom sont obligatoires."), { statusCode: 400 });
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw Object.assign(new Error("Une adresse e-mail valide est requise."), { statusCode: 400 });
+    }
+
+    // 4. Validation serveur des questions personnalisées obligatoires
+    const requiredFields = (db.event_custom_fields || []).filter(
+      (f: any) => Number(f.event_id) === Number(payload.event_id) && f.is_active && f.is_required
+    );
+    const customAnswers = payload.custom_answers || {};
+    for (const rf of requiredFields) {
+      const v = customAnswers[rf.field_key] ?? customAnswers[String(rf.id)];
+      if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0)) {
+        throw Object.assign(new Error(`La réponse au champ obligatoire « ${rf.label} » est requise.`), { statusCode: 400 });
+      }
+    }
+
+    // 5. Contrôle doublon (même email déjà inscrit activement à cet événement)
+    const validExisting = (db.event_attendees || []).filter(
+      (a: any) => Number(a.event_id) === Number(payload.event_id) && this.isValidAttendeeStatus(a.status)
+    );
+    const duplicate = validExisting.find((a: any) => String(a.email || '').trim().toLowerCase() === cleanEmail);
+    if (duplicate) {
+      throw Object.assign(new Error("Cette adresse e-mail est déjà inscrite à cet événement."), { statusCode: 409 });
+    }
+
+    // 6. Contrôle jauge maximale réelle
+    if (event.max_attendees && Number(event.max_attendees) > 0 && validExisting.length >= Number(event.max_attendees)) {
+      throw Object.assign(
+        new Error(`Désolé, cet événement est complet (${event.max_attendees} places maximum atteintes).`),
+        { statusCode: 409 }
+      );
     }
 
     // Traitement et validation de la Photo si transmise
@@ -600,30 +730,33 @@ export class EventService {
       photoUrl = this.saveUploadedPhoto(payload.photo_base64, payload.photo_filename);
     }
 
-    // --- SYNCHRONISATION CRM (Table clients sans doublon) ---
+    // --- SYNCHRONISATION CRM CLOISONNÉE PAR ORGANISATION ---
+    const eventOrgId = Number(event.organization_id || 1);
     let clientId: number | null = null;
     let crmSynced = false;
-    const cleanEmail = payload.email.trim().toLowerCase();
 
     if (!Array.isArray(db.clients)) db.clients = [];
-    const existingClient = db.clients.find((c: any) => (c.email || '').toLowerCase().trim() === cleanEmail);
+    const existingClient = db.clients.find(
+      (c: any) =>
+        (c.email || '').toLowerCase().trim() === cleanEmail &&
+        Number(c.organization_id ?? c.company_id ?? 1) === eventOrgId
+    );
 
     if (existingClient) {
       clientId = Number(existingClient.id);
-      // Règle de priorité : on ne remplace pas les données commerciales fermes, mais on complète les champs vides
       if (!existingClient.phone && payload.phone) existingClient.phone = payload.phone;
       if (!existingClient.company && payload.company) existingClient.company = payload.company;
       if (photoUrl) existingClient.photo_url = photoUrl;
       crmSynced = true;
     } else {
-      // Création d'un nouveau contact propre dans le CRM
       const nextClientId = db.clients.length > 0 ? Math.max(...db.clients.map((c: any) => Number(c.id) || 0)) + 1 : 1;
       const newClient = {
         id: nextClientId,
-        company_id: 1, // Entreprise hôte tenant
-        name: `${payload.first_name} ${payload.last_name}`.trim(),
-        first_name: payload.first_name,
-        last_name: payload.last_name,
+        company_id: eventOrgId,
+        organization_id: eventOrgId,
+        name: `${firstName} ${lastName}`.trim(),
+        first_name: firstName,
+        last_name: lastName,
         company: payload.company || "Particulier",
         company_name: payload.company || "Particulier",
         email: cleanEmail,
@@ -642,7 +775,8 @@ export class EventService {
     if (!Array.isArray(db.client_interactions)) db.client_interactions = [];
     db.client_interactions.push({
       id: Date.now(),
-      company_id: 1,
+      company_id: eventOrgId,
+      organization_id: eventOrgId,
       client_id: clientId,
       type: "event_registration",
       channel: "website",
@@ -683,9 +817,10 @@ export class EventService {
     });
     const qrCodeDataUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(qrPayload)}`;
 
-    const newAttendee: EventAttendee = {
+    const newAttendee: EventAttendee & { organization_id?: number } = {
       id: nextAttendeeId,
       event_id: Number(payload.event_id),
+      organization_id: eventOrgId,
       client_id: clientId,
       first_name: payload.first_name.trim(),
       last_name: payload.last_name.trim(),

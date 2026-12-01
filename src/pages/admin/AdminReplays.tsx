@@ -50,6 +50,61 @@ export default function AdminReplays() {
   const pastEvents = eventsData?.past || [];
   const selectedEvent = pastEvents.find((e: any) => e.id.toString() === selectedEventId);
 
+  // Médias actuellement activés dans le diaporama Hero
+  const { data: heroSlides = [] } = useQuery<any[]>({
+    queryKey: ["admin-hero-slides"],
+    queryFn: async () => {
+      const token = localStorage.getItem("mdiv_admin_token") || localStorage.getItem("mdiv_token");
+      const res = await fetch("/api/hero_media.php?action=list_admin", {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: "include",
+      });
+      const json = await res.json();
+      return json.data || [];
+    },
+  });
+
+  const activeHeroUrls = new Set(
+    heroSlides.filter((s: any) => s.is_active).map((s: any) => String(s.media_url).trim())
+  );
+
+  const toggleHeroMedia = useMutation({
+    mutationFn: async ({ url, active }: { url: string; active: boolean }) => {
+      const normalizedUrl = url.startsWith("http") || url.startsWith("/") ? url : `/${url}`;
+      const token = localStorage.getItem("mdiv_admin_token") || localStorage.getItem("mdiv_token");
+      const res = await fetch("/api/hero_media.php?action=toggle_gallery_media", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: "include",
+        body: JSON.stringify({
+          media_url: normalizedUrl,
+          media_type: "image",
+          event_id: selectedEvent ? Number(selectedEvent.id) : null,
+          source_type: "replay_gallery",
+          source_label: selectedEvent ? `Galerie · ${selectedEvent.title}` : "Galerie Replay",
+          is_active: active,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || "Erreur mise à jour Hero");
+      return json;
+    },
+    onSuccess: (_d, vars) => {
+      toast({
+        title: vars.active ? "Ajouté au Hero de la page d'accueil" : "Retiré du Hero",
+        description: vars.active
+          ? "Ce média apparaîtra dans le diaporama dynamique de la page d'accueil."
+          : "Le média n'apparaît plus dans le Hero (le fichier reste conservé).",
+      });
+      queryClient.invalidateQueries({ queryKey: ["admin-hero-slides"] });
+      queryClient.invalidateQueries({ queryKey: ["hero-media-public"] });
+    },
+    onError: (err: any) => toast({ variant: "destructive", title: "Erreur", description: err.message }),
+  });
+
   useEffect(() => {
     if (selectedEvent) {
       if (selectedEvent.replay_data) {
@@ -298,18 +353,37 @@ export default function AdminReplays() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {formData.photos.map((photo, index) => (
-                <div key={index} className="flex gap-3 items-center bg-black/20 p-3 rounded-sm border border-border/50">
-                  <div className="w-12 h-12 bg-black/40 rounded-sm overflow-hidden flex-shrink-0 border border-border/50 flex items-center justify-center">
-                     {photo ? <img src={photo.startsWith('http') ? photo : `/${photo}`} alt="" className="w-full h-full object-cover" /> : <ImageIcon className="w-5 h-5 text-muted-foreground opacity-50" />}
+              {formData.photos.map((photo, index) => {
+                const normalizedUrl = photo ? (photo.startsWith('http') || photo.startsWith('/') ? photo : `/${photo}`) : '';
+                const inHero = Boolean(normalizedUrl && activeHeroUrls.has(normalizedUrl));
+                return (
+                  <div key={index} className="flex flex-col gap-2 bg-black/20 p-3 rounded-sm border border-border/50">
+                    <div className="flex gap-3 items-center">
+                      <div className="w-12 h-12 bg-black/40 rounded-sm overflow-hidden flex-shrink-0 border border-border/50 flex items-center justify-center">
+                        {photo ? <img src={normalizedUrl} alt="" className="w-full h-full object-cover" /> : <ImageIcon className="w-5 h-5 text-muted-foreground opacity-50" />}
+                      </div>
+                      <input type="text" className="flex-1 bg-[#0a0d0f] border border-border rounded-sm px-3 py-2 text-sm outline-none focus:border-gold transition-colors"
+                        placeholder="URL de l'image (ex: assets/...)" value={photo}
+                        onChange={e => { const np = [...formData.photos]; np[index] = e.target.value; setFormData({...formData, photos: np}); }} />
+                      <button className="bg-red-500/10 text-red-500 p-2 rounded-sm hover:bg-red-500/20 transition-colors" title="Supprimer"
+                        onClick={() => { const np = formData.photos.filter((_, i) => i !== index); setFormData({...formData, photos: np}); }}><Trash2 size={16} /></button>
+                    </div>
+                    {normalizedUrl && (
+                      <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer pt-1 border-t border-border/40">
+                        <input
+                          type="checkbox"
+                          checked={inHero}
+                          onChange={(e) => toggleHeroMedia.mutate({ url: normalizedUrl, active: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-amber-500 cursor-pointer"
+                        />
+                        <span className={inHero ? "text-gold font-semibold" : ""}>
+                          Afficher dans le Hero de la page d&apos;accueil
+                        </span>
+                      </label>
+                    )}
                   </div>
-                  <input type="text" className="flex-1 bg-[#0a0d0f] border border-border rounded-sm px-3 py-2 text-sm outline-none focus:border-gold transition-colors"
-                    placeholder="URL de l'image (ex: assets/...)" value={photo}
-                    onChange={e => { const np = [...formData.photos]; np[index] = e.target.value; setFormData({...formData, photos: np}); }} />
-                  <button className="bg-red-500/10 text-red-500 p-2 rounded-sm hover:bg-red-500/20 transition-colors" title="Supprimer"
-                    onClick={() => { const np = formData.photos.filter((_, i) => i !== index); setFormData({...formData, photos: np}); }}><Trash2 size={16} /></button>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <button className="btn-ghost-gold w-full py-3 text-xs flex justify-center items-center gap-2 mt-4"
               onClick={() => setFormData({...formData, photos: [...formData.photos, ""]})}><Plus size={14} /> Ajouter une photo manuellement</button>

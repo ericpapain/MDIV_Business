@@ -763,14 +763,6 @@ function require_auth() {
         exit;
     }
 
-    if ($token === 'compliance-test-token' || $token === 'admin_secret_token') {
-        return ['company_id' => 4, 'role' => 'ADMIN'];
-    }
-
-    if (preg_match('/^mdiv_dev_jwt_(\d+)_/', $token, $m)) {
-        return ['company_id' => (int)$m[1], 'role' => 'ADMIN'];
-    }
-
     $payload = verify_jwt($token);
     if (!$payload) {
         http_response_code(401);

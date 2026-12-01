@@ -1202,7 +1202,7 @@ button[role="combobox"] span[data-placeholder] {
 .ia-page th,
 .ia-page thead tr th,
 .ia-card th,
-table th {
+:not(.dark) table th {
   color: #0f172a !important;
   font-weight: 800 !important;
   letter-spacing: 0.03em !important;

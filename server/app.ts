@@ -18,7 +18,15 @@ import { cmsController } from './modules/cms-public/cms.controller';
 import { personaController } from './modules/persona/persona.controller';
 import { eventController } from './modules/events/event.controller';
 import { cafeRencontreController } from './modules/cafe_rencontre/cafe_rencontre.controller';
+import { organizationController } from './modules/organizations/organization.controller';
+import { heroMediaController } from './modules/hero-media/hero-media.controller';
 import { extractToken, verifyToken } from './shared/middleware/auth.middleware';
+import { requireMdivAdmin } from './shared/middleware/rbac.middleware';
+import { sendJson } from './shared/errors/error-handler';
+import { getDb, saveDb } from './database/db-connection';
+import { eventService } from './modules/events/event.service';
+import fs from 'fs';
+import path from 'path';
 
 export async function dispatchDevApi(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const urlObj = new URL(req.url || '/', 'http://localhost:8080');
@@ -52,7 +60,7 @@ export async function dispatchDevApi(req: http.IncomingMessage, res: http.Server
 
   // 1. Auth & Identity
   if (pathname === '/api-auth.php') {
-    await authController.handleLegacyAuth(ctx);
+    await authController.handleLegacyAuth(ctx, parsed);
     return true;
   }
   if (pathname === '/api/auth/login.php') {
@@ -330,19 +338,178 @@ export async function dispatchDevApi(req: http.IncomingMessage, res: http.Server
     return true;
   }
 
-  // 15. MDIV EVENT ENGINE (Événements, Inscriptions & CRM Sync)
+  // 15. MULTI-ORGANISATIONS, BUSINESS AUTH & HERO CMS
+  if (pathname === '/api/organizations.php') {
+    await organizationController.handleOrganizationsAdmin(ctx, parsed);
+    return true;
+  }
+
+  if (pathname === '/api/business_auth.php') {
+    await organizationController.handleBusinessAuth(ctx, parsed);
+    return true;
+  }
+
+  if (pathname === '/api/business.php') {
+    await organizationController.handleBusinessApi(ctx, parsed);
+    return true;
+  }
+
+  if (pathname === '/api/hero_media.php') {
+    await heroMediaController.handleRequest(ctx, parsed);
+    return true;
+  }
+
+  // 16. MDIV EVENT ENGINE & CMS PUBLIC / ADMIN PARITY
+  if (pathname === '/api-visites.php') {
+    const db = getDb();
+    const total = Math.max(234, (db.analytics_visits || []).length + 234);
+    sendJson(res, 200, { success: true, total });
+    return true;
+  }
+
+  if (pathname === '/api-avis.php') {
+    const db = getDb();
+    sendJson(res, 200, { success: true, data: db.avis || [] });
+    return true;
+  }
+
   if (pathname === '/api-public.php') {
     const action = urlObj.searchParams.get('action');
-    if (action === 'events') {
+    if (action === 'events' || action === 'event_stats') {
       await eventController.handlePublicEvents(ctx);
+      return true;
+    }
+    if (action === 'tombola_prizes' || action === 'tombola_public') {
+      const eventId = urlObj.searchParams.get('event_id');
+      const prizes = eventService.getPublicTombolaPrizes(eventId ? Number(eventId) : undefined);
+      sendJson(res, 200, { success: true, data: prizes });
+      return true;
+    }
+    if (action === 'site_stats') {
+      const db = getDb();
+      const events = db.events || [];
+      const attendees = (db.event_attendees || []).filter((a: any) => a.status !== 'cancelled');
+      sendJson(res, 200, {
+        success: true,
+        data: {
+          ambassadors_count: (db.ambassadors || []).length || 6,
+          partners_count: (db.partners || []).length || 12,
+          events_count: events.filter((e: any) => e.type !== 'Séjour').length,
+          trips_count: events.filter((e: any) => e.type === 'Séjour').length,
+          participants_count: attendees.length,
+          members_count: (db.members || []).length || 45,
+          countries_count: 6,
+          satisfaction_rate: '96%',
+        },
+      });
+      return true;
+    }
+    if (action === 'hero_news') {
+      const db = getDb();
+      sendJson(res, 200, { success: true, data: db.hero_news || [] });
+      return true;
+    }
+    if (action === 'blog_articles') {
+      const db = getDb();
+      sendJson(res, 200, { success: true, data: db.blog_articles || [] });
+      return true;
+    }
+    if (action === 'members' || action === 'partners' || action === 'ambassadors' || action === 'videos' || action === 'reviews') {
+      const db = getDb();
+      sendJson(res, 200, { success: true, data: db[action] || [] });
       return true;
     }
   }
 
   if (pathname === '/api-admin.php') {
     const action = urlObj.searchParams.get('action');
-    if (action === 'events' || action === 'add_event' || action === 'edit_event' || action === 'delete_event') {
+    if (
+      action === 'events' ||
+      action === 'add_event' ||
+      action === 'edit_event' ||
+      action === 'delete_event' ||
+      action === 'update_publication_status'
+    ) {
       await eventController.handleAdminEvents(ctx, parsed);
+      return true;
+    }
+
+    // Toutes les autres actions /api-admin.php exigent strictement MDIV Admin
+    const actor = requireMdivAdmin(req, res, urlObj);
+    if (!actor) return true;
+
+    const db = getDb();
+    if (action === 'save_replay_data' && ctx.method === 'POST') {
+      const id = Number(parsed.fields?.id || 0);
+      const ev = (db.events || []).find((e: any) => Number(e.id) === id);
+      if (!ev) {
+        sendJson(res, 404, { success: false, error: 'Événement introuvable.' });
+        return true;
+      }
+      ev.replay_data = typeof parsed.fields?.replay_data === 'string'
+        ? parsed.fields.replay_data
+        : JSON.stringify(parsed.fields?.replay_data || {});
+      saveDb();
+      sendJson(res, 200, { success: true });
+      return true;
+    }
+    if (action === 'get_hero_news') {
+      sendJson(res, 200, { success: true, data: db.hero_news || [] });
+      return true;
+    }
+    if (action === 'save_hero_news' && ctx.method === 'POST') {
+      if (!Array.isArray(db.hero_news)) db.hero_news = [];
+      const id = parsed.fields?.id ? Number(parsed.fields.id) : null;
+      if (id) {
+        const idx = db.hero_news.findIndex((h: any) => Number(h.id) === id);
+        if (idx !== -1) db.hero_news[idx] = { ...db.hero_news[idx], ...parsed.fields };
+      } else {
+        const nextId = db.hero_news.reduce((m: number, h: any) => Math.max(m, Number(h.id) || 0), 0) + 1;
+        db.hero_news.push({ id: nextId, ...parsed.fields, is_active: parsed.fields?.is_active ?? 1, created_at: new Date().toISOString() });
+      }
+      saveDb();
+      sendJson(res, 200, { success: true });
+      return true;
+    }
+    if (action === 'delete_hero_news' || action === 'remove_event_hero_news') {
+      if (Array.isArray(db.hero_news)) {
+        const id = Number(parsed.fields?.id || 0);
+        if (id) db.hero_news = db.hero_news.filter((h: any) => Number(h.id) !== id);
+        saveDb();
+      }
+      sendJson(res, 200, { success: true });
+      return true;
+    }
+    if (action === 'upload_image' && ctx.method === 'POST') {
+      const file = parsed.files?.[0];
+      if (!file) {
+        sendJson(res, 400, { success: false, error: 'Aucun fichier envoyé.' });
+        return true;
+      }
+      const ext = path.extname(file.filename || '.png').toLowerCase() || '.png';
+      const uploadDir = path.resolve(process.cwd(), 'public', 'assets', 'uploads');
+      if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+      const fileName = `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}${ext}`;
+      fs.writeFileSync(path.join(uploadDir, fileName), file.buffer);
+      sendJson(res, 200, { success: true, url: `/assets/uploads/${fileName}` });
+      return true;
+    }
+    if (action === 'get_site_stats') {
+      sendJson(res, 200, { success: true, data: db.site_stats || { members_count: 45, countries_count: 6, satisfaction_rate: '96%' } });
+      return true;
+    }
+    if (action === 'stats') {
+      sendJson(res, 200, {
+        success: true,
+        data: {
+          countries: [],
+          total_visits: (db.analytics_visits || []).length,
+          total_videos: (db.videos || []).length,
+          upcoming_events: (db.events || []).length,
+          total_members: (db.members || []).length,
+          total_partners: (db.partners || []).length,
+        },
+      });
       return true;
     }
   }

@@ -282,29 +282,94 @@ if ($action === 'delete_video' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     echo json_encode(['success' => true]); exit();
 }
 
-// --- Gestion des Événements ---
+// --- Gestion des Événements (Multi-organisations + champs complets) ---
+try { $pdo->exec("ALTER TABLE events ADD COLUMN organization_id INT NOT NULL DEFAULT 1"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN created_by_user_id INT NULL DEFAULT NULL"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN publication_status VARCHAR(30) NOT NULL DEFAULT 'published'"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN features_config LONGTEXT DEFAULT NULL"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN max_attendees INT DEFAULT NULL"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN is_registration_open TINYINT(1) NOT NULL DEFAULT 1"); } catch(PDOException $e) {}
+try { $pdo->exec("ALTER TABLE events ADD COLUMN updated_at DATETIME DEFAULT NULL"); } catch(PDOException $e) {}
+
+if ($action === 'events' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    $orgFilter = isset($_GET['organization_id']) && intval($_GET['organization_id']) > 0 ? intval($_GET['organization_id']) : null;
+    $type = isset($_GET['type']) ? $_GET['type'] : null;
+    $where = ["1=1"];
+    $params = [];
+    if ($orgFilter) { $where[] = "e.organization_id = ?"; $params[] = $orgFilter; }
+    if ($type) { $where[] = "e.type = ?"; $params[] = $type; }
+    $whereSql = implode(' AND ', $where);
+
+    $hasOrgs = false;
+    try { $pdo->query("SELECT 1 FROM organizations LIMIT 1"); $hasOrgs = true; } catch(Throwable $t) {}
+    $hasAtt = false;
+    try { $pdo->query("SELECT 1 FROM event_attendees LIMIT 1"); $hasAtt = true; } catch(Throwable $t) {}
+
+    $orgJoin = $hasOrgs ? "LEFT JOIN organizations o ON o.id = e.organization_id" : "";
+    $orgSelect = $hasOrgs ? ", COALESCE(o.name, 'MDIV Network') as organization_name, o.logo_url as organization_logo" : ", 'MDIV Network' as organization_name, NULL as organization_logo";
+    $attSelect = $hasAtt ? ", (SELECT COUNT(*) FROM event_attendees ea WHERE ea.event_id = e.id AND ea.status NOT IN ('cancelled','rejected','abandoned')) as attendees_count" : ", 0 as attendees_count";
+
+    $st = $pdo->prepare("SELECT e.* $orgSelect $attSelect FROM events e $orgJoin WHERE $whereSql ORDER BY e.date DESC");
+    $st->execute($params);
+    $all = $st->fetchAll(PDO::FETCH_ASSOC);
+    $now = time();
+    foreach ($all as &$ev) {
+        if (!empty($ev['features_config']) && is_string($ev['features_config'])) $ev['features_config'] = json_decode($ev['features_config'], true);
+        $ev['attendees_count'] = intval($ev['attendees_count'] ?? 0);
+        $ev['organization_id'] = intval($ev['organization_id'] ?? 1);
+        $ev['publication_status'] = $ev['publication_status'] ?? (($ev['status'] ?? '') === 'archived' ? 'archived' : 'published');
+    }
+    unset($ev);
+    $upcoming = array_values(array_filter($all, fn($e) => strtotime($e['date']) >= $now && $e['publication_status'] !== 'archived'));
+    $past = array_values(array_filter($all, fn($e) => strtotime($e['date']) < $now || $e['publication_status'] === 'archived'));
+    echo json_encode(['success' => true, 'data' => ['upcoming' => $upcoming, 'past' => $past]]);
+    exit();
+}
+
+if ($action === 'update_publication_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $id = intval($data->id ?? 0);
+    $pubStatus = $data->publication_status ?? '';
+    if ($id <= 0 || !in_array($pubStatus, ['draft', 'pending_review', 'published', 'archived'])) {
+        http_response_code(400); echo json_encode(['success' => false, 'error' => 'Paramètres invalides']); exit();
+    }
+    $stmt = $pdo->prepare("UPDATE events SET publication_status = ?, updated_at = NOW() WHERE id = ?");
+    $stmt->execute([$pubStatus, $id]);
+    echo json_encode(['success' => true]);
+    exit();
+}
+
 if ($action === 'add_event' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $title = $data->title ?? ''; $date = $data->date ?? ''; $location = $data->location ?? '';
     $description = $data->description ?? ''; $type = $data->type ?? 'Événement'; $image_url = $data->image_url ?? '';
     $price = $data->price ?? ''; $title_en = $data->title_en ?? ''; $description_en = $data->description_en ?? '';
     $billetterie_url = $data->billetterie_url ?? ''; $event_code = $data->event_code ?? '';
     $program = isset($data->program) ? json_encode($data->program) : null;
+    $features_config = isset($data->features_config) ? json_encode($data->features_config) : null;
+    $max_attendees = (isset($data->max_attendees) && $data->max_attendees !== '' && $data->max_attendees !== null) ? intval($data->max_attendees) : null;
+    $is_registration_open = isset($data->is_registration_open) ? ($data->is_registration_open ? 1 : 0) : 1;
+    $organization_id = isset($data->organization_id) && intval($data->organization_id) > 0 ? intval($data->organization_id) : 1;
+    $publication_status = in_array($data->publication_status ?? '', ['draft', 'pending_review', 'published', 'archived']) ? $data->publication_status : 'published';
     
-    $stmt = $pdo->prepare("INSERT INTO events (title, title_en, date, location, description, description_en, type, image_url, price, billetterie_url, program, event_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    if ($stmt->execute([$title, $title_en, $date, $location, $description, $description_en, $type, $image_url, $price, $billetterie_url, $program, $event_code])) echo json_encode(['success' => true]);
-    else { http_response_code(500); echo json_encode(['success' => false, 'error' => 'Erreur BDD']); }
+    $stmt = $pdo->prepare("INSERT INTO events (organization_id, created_by_user_id, publication_status, title, title_en, date, location, description, description_en, type, image_url, price, billetterie_url, program, event_code, features_config, max_attendees, is_registration_open, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+    if ($stmt->execute([$organization_id, $_SESSION['admin_id'] ?? 1, $publication_status, $title, $title_en, $date, $location, $description, $description_en, $type, $image_url, $price, $billetterie_url, $program, $event_code, $features_config, $max_attendees, $is_registration_open])) {
+        echo json_encode(['success' => true, 'id' => intval($pdo->lastInsertId())]);
+    } else { http_response_code(500); echo json_encode(['success' => false, 'error' => 'Erreur BDD']); }
     exit();
 }
 
 if ($action === 'edit_event' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $id = $data->id ?? 0; $title = $data->title ?? ''; $date = $data->date ?? ''; $location = $data->location ?? '';
+    $id = intval($data->id ?? 0); $title = $data->title ?? ''; $date = $data->date ?? ''; $location = $data->location ?? '';
     $description = $data->description ?? ''; $type = $data->type ?? 'Événement'; $image_url = $data->image_url ?? '';
     $price = $data->price ?? ''; $title_en = $data->title_en ?? ''; $description_en = $data->description_en ?? '';
     $billetterie_url = $data->billetterie_url ?? ''; $event_code = $data->event_code ?? '';
     $program = isset($data->program) ? json_encode($data->program) : null;
+    $features_config = isset($data->features_config) ? json_encode($data->features_config) : null;
+    $max_attendees = (isset($data->max_attendees) && $data->max_attendees !== '' && $data->max_attendees !== null) ? intval($data->max_attendees) : null;
+    $is_registration_open = isset($data->is_registration_open) ? ($data->is_registration_open ? 1 : 0) : 1;
+    $publication_status = in_array($data->publication_status ?? '', ['draft', 'pending_review', 'published', 'archived']) ? $data->publication_status : 'published';
     
-    $stmt = $pdo->prepare("UPDATE events SET title=?, title_en=?, date=?, location=?, description=?, description_en=?, type=?, image_url=?, price=?, billetterie_url=?, program=?, event_code=? WHERE id=?");
-    if ($stmt->execute([$title, $title_en, $date, $location, $description, $description_en, $type, $image_url, $price, $billetterie_url, $program, $event_code, $id])) echo json_encode(['success' => true]);
+    $stmt = $pdo->prepare("UPDATE events SET title=?, title_en=?, date=?, location=?, description=?, description_en=?, type=?, image_url=?, price=?, billetterie_url=?, program=?, event_code=?, features_config=COALESCE(?, features_config), max_attendees=?, is_registration_open=?, publication_status=?, updated_at=NOW() WHERE id=?");
+    if ($stmt->execute([$title, $title_en, $date, $location, $description, $description_en, $type, $image_url, $price, $billetterie_url, $program, $event_code, $features_config, $max_attendees, $is_registration_open, $publication_status, $id])) echo json_encode(['success' => true, 'id' => $id]);
     else { http_response_code(500); echo json_encode(['success' => false, 'error' => 'Erreur BDD']); }
     exit();
 }
