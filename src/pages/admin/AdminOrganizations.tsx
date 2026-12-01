@@ -27,6 +27,9 @@ import {
   UserPlus,
   RefreshCw,
   Crown,
+  Copy,
+  Check,
+  ExternalLink,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ImageUpload } from '@/components/admin/ImageUpload';
@@ -36,6 +39,12 @@ import {
   type Organization,
   type OrganizationPermissionsMatrix,
 } from '@/types/organization';
+
+const ROLE_LABELS: Record<string, string> = {
+  ORG_ADMIN: 'Admin Organisation',
+  ORG_MANAGER: 'Gestionnaire',
+  ORG_VIEWER: 'Lecteur',
+};
 
 const ORG_TYPES = [
   'Entreprise',
@@ -120,6 +129,20 @@ export default function AdminOrganizations() {
     role: 'ORG_MANAGER' as 'ORG_ADMIN' | 'ORG_MANAGER' | 'ORG_VIEWER',
   });
 
+  // Réinitialisation manuelle / contrôlée du mot de passe d'un compte existant
+  const [resettingUserId, setResettingUserId] = useState<number | null>(null);
+  const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const copyText = (text: string, key: string, label = 'Copié dans le presse-papiers') => {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      toast.success(label);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+    });
+  };
+
   const { data: listResp, isLoading, refetch } = useQuery({
     queryKey: ['admin-organizations', search, statusFilter, typeFilter, page],
     queryFn: async () => {
@@ -178,10 +201,12 @@ export default function AdminOrganizations() {
       first_name: '',
       last_name: '',
       email: '',
-      password: generateStrongPassword(),
+      password: '',
       role: 'ORG_ADMIN',
       status: 'active',
     });
+    setResettingUserId(null);
+    setResetPasswordValue('');
     setPermissions(createEmptyPermissionsMatrix());
     setModalTab('info');
     setIsModalOpen(true);
@@ -207,9 +232,11 @@ export default function AdminOrganizations() {
       first_name: '',
       last_name: '',
       email: '',
-      password: generateStrongPassword(),
+      password: '',
       role: 'ORG_MANAGER',
     });
+    setResettingUserId(null);
+    setResetPasswordValue('');
     setModalTab(initialTab);
     setIsModalOpen(true);
   };
@@ -296,6 +323,12 @@ export default function AdminOrganizations() {
   const addUserMutation = useMutation({
     mutationFn: async () => {
       if (!editingOrg) throw new Error('Organisation requise');
+      if (!newExtraUser.email.trim()) {
+        throw new Error("L'adresse email professionnelle est obligatoire.");
+      }
+      if (newExtraUser.password.length < 8) {
+        throw new Error('Le mot de passe provisoire doit contenir au moins 8 caractères.');
+      }
       const res = await fetch('/api/organizations.php?action=create_user', {
         method: 'POST',
         headers: getAdminHeaders(),
@@ -303,6 +336,7 @@ export default function AdminOrganizations() {
         body: JSON.stringify({
           organization_id: editingOrg.id,
           ...newExtraUser,
+          email: newExtraUser.email.trim().toLowerCase(),
         }),
       });
       const json = await res.json();
@@ -322,7 +356,7 @@ export default function AdminOrganizations() {
         first_name: '',
         last_name: '',
         email: '',
-        password: generateStrongPassword(),
+        password: '',
         role: 'ORG_MANAGER',
       });
     },
@@ -331,6 +365,9 @@ export default function AdminOrganizations() {
 
   const updateUserMutation = useMutation({
     mutationFn: async (payload: { id: number; status?: 'active' | 'suspended'; new_password?: string }) => {
+      if (payload.new_password !== undefined && payload.new_password.length < 8) {
+        throw new Error('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      }
       const res = await fetch('/api/organizations.php?action=update_user', {
         method: 'POST',
         headers: getAdminHeaders(),
@@ -339,10 +376,18 @@ export default function AdminOrganizations() {
       });
       const json = await res.json();
       if (!json.success) throw new Error(json.error || 'Erreur mise à jour compte');
-      return json.data;
+      return { user: json.data, wasPasswordReset: Boolean(payload.new_password) };
     },
-    onSuccess: (updatedUser) => {
-      toast.success('Compte Business mis à jour.');
+    onSuccess: ({ user: updatedUser, wasPasswordReset }) => {
+      toast.success(
+        wasPasswordReset
+          ? 'Mot de passe mis à jour avec succès. Le compte devra le changer à sa prochaine connexion.'
+          : 'Compte Business mis à jour.'
+      );
+      if (wasPasswordReset) {
+        setResettingUserId(null);
+        setResetPasswordValue('');
+      }
       queryClient.invalidateQueries({ queryKey: ['admin-organizations'] });
       if (editingOrg) {
         setEditingOrg({
@@ -374,13 +419,23 @@ export default function AdminOrganizations() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all cursor-pointer shrink-0"
-        >
-          <Plus size={16} /> Créer une organisation
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <a
+            href="/business/login"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-gold/40 text-gold hover:bg-gold/10 font-semibold text-xs uppercase tracking-wider transition-all"
+          >
+            Portail Business <ExternalLink size={14} />
+          </a>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all cursor-pointer"
+          >
+            <Plus size={16} /> Créer une organisation
+          </button>
+        </div>
       </div>
 
       {/* KPIs Synthèse */}
@@ -920,7 +975,7 @@ export default function AdminOrganizations() {
                     <div>
                       <div className="font-semibold text-foreground">Créer le compte Business principal immédiatement</div>
                       <div className="text-[11px] text-muted-foreground">
-                        Le mot de passe provisoire sera hashé (scrypt/bcrypt) et l&apos;utilisateur sera invité à le changer à sa connexion sur <code className="text-gold">/business/login</code>.
+                        Saisissez le mot de passe provisoire de votre choix (ou cliquez sur Générer). Il sera hashé en base et l&apos;utilisateur pourra se connecter sur <code className="text-gold">/business/login</code>.
                       </div>
                     </div>
                   </label>
@@ -931,8 +986,11 @@ export default function AdminOrganizations() {
                         <label className="block font-semibold mb-1.5">Prénom *</label>
                         <input
                           type="text"
+                          name="org_initial_first_name"
+                          autoComplete="off"
                           value={formUser.first_name}
                           onChange={(e) => setFormUser({ ...formUser, first_name: e.target.value })}
+                          placeholder="Ex : Jerry"
                           className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
                         />
                       </div>
@@ -940,8 +998,11 @@ export default function AdminOrganizations() {
                         <label className="block font-semibold mb-1.5">Nom *</label>
                         <input
                           type="text"
+                          name="org_initial_last_name"
+                          autoComplete="off"
                           value={formUser.last_name}
                           onChange={(e) => setFormUser({ ...formUser, last_name: e.target.value })}
+                          placeholder="Ex : Ngong"
                           className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
                         />
                       </div>
@@ -949,6 +1010,8 @@ export default function AdminOrganizations() {
                         <label className="block font-semibold mb-1.5">Identifiant / Email de connexion *</label>
                         <input
                           type="email"
+                          name="org_initial_email"
+                          autoComplete="off"
                           value={formUser.email}
                           onChange={(e) => setFormUser({ ...formUser, email: e.target.value })}
                           placeholder="responsable@organisation.com"
@@ -960,14 +1023,27 @@ export default function AdminOrganizations() {
                         <div className="flex gap-2">
                           <input
                             type="text"
+                            name="org_initial_temp_password"
+                            autoComplete="new-password"
                             value={formUser.password}
                             onChange={(e) => setFormUser({ ...formUser, password: e.target.value })}
+                            placeholder="Saisissez un mot de passe (min. 8 car.)"
                             className="flex-1 px-3 py-2 rounded-lg bg-background border border-border/80 font-mono outline-none"
                           />
+                          {formUser.password && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(formUser.password, 'init-pwd', 'Mot de passe copié')}
+                              title="Copier le mot de passe"
+                              className="px-2.5 py-2 rounded-lg border border-border text-foreground hover:border-gold/50 transition-colors"
+                            >
+                              {copiedKey === 'init-pwd' ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setFormUser({ ...formUser, password: generateStrongPassword() })}
-                            className="px-3 py-2 rounded-lg border border-gold/40 text-gold hover:bg-gold/10 font-semibold"
+                            className="px-3 py-2 rounded-lg border border-gold/40 text-gold hover:bg-gold/10 font-semibold whitespace-nowrap"
                           >
                             Générer
                           </button>
@@ -991,49 +1067,185 @@ export default function AdminOrganizations() {
 
               {modalTab === 'account' && editingOrg && (
                 <div className="space-y-6 text-xs">
+                  {/* Bandeau lien portail Business */}
+                  <div className="p-3.5 rounded-xl border border-gold/25 bg-gold/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <div className="font-semibold text-foreground">Portail de connexion Business</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Les utilisateurs de cette organisation se connectent sur{' '}
+                        <code className="text-gold font-mono">{window.location.origin}/business/login</code>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => copyText(`${window.location.origin}/business/login`, 'portal-url', 'Lien /business/login copié')}
+                        className="px-2.5 py-1.5 rounded-lg border border-gold/30 text-gold hover:bg-gold/10 font-semibold inline-flex items-center gap-1.5"
+                      >
+                        {copiedKey === 'portal-url' ? <Check size={12} /> : <Copy size={12} />} Copier le lien
+                      </button>
+                      <a
+                        href="/business/login"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-gold/15 border border-gold/40 text-gold hover:bg-gold/25 font-semibold inline-flex items-center gap-1.5"
+                      >
+                        Ouvrir <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  </div>
+
                   <div>
                     <h3 className="text-sm font-semibold mb-3">Comptes Business existants ({editingOrg.users?.length || 0})</h3>
                     {!editingOrg.users || editingOrg.users.length === 0 ? (
                       <p className="text-muted-foreground italic">Aucun compte utilisateur pour cette organisation.</p>
                     ) : (
                       <div className="space-y-2.5">
-                        {editingOrg.users.map((u) => (
-                          <div key={u.id} className="p-3.5 rounded-xl border border-border/70 bg-muted/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div>
-                              <div className="font-semibold text-foreground">{u.first_name} {u.last_name}</div>
-                              <div className="text-muted-foreground">{u.email} · {u.role}</div>
+                        {editingOrg.users.map((u) => {
+                          const isResetting = resettingUserId === u.id;
+                          return (
+                            <div key={u.id} className="p-3.5 rounded-xl border border-border/70 bg-muted/10 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-foreground text-sm">
+                                      {u.first_name} {u.last_name}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gold/15 text-gold border border-gold/25">
+                                      {ROLE_LABELS[u.role] || u.role}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                        u.status === 'active'
+                                          ? 'bg-emerald-500/15 text-emerald-400'
+                                          : 'bg-amber-500/15 text-amber-400'
+                                      }`}
+                                    >
+                                      {u.status === 'active' ? 'Actif' : 'Suspendu'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                                    <Mail size={12} className="text-gold/70 shrink-0" />
+                                    <span className="font-mono text-xs text-slate-200 select-all">{u.email}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyText(u.email, `email-${u.id}`, `Email ${u.email} copié`)}
+                                      title="Copier l'adresse email"
+                                      className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-gold transition-colors"
+                                    >
+                                      {copiedKey === `email-${u.id}` ? (
+                                        <Check size={12} className="text-emerald-400" />
+                                      ) : (
+                                        <Copy size={12} />
+                                      )}
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isResetting) {
+                                        setResettingUserId(null);
+                                        setResetPasswordValue('');
+                                      } else {
+                                        setResettingUserId(u.id);
+                                        setResetPasswordValue('');
+                                      }
+                                    }}
+                                    className={`px-2.5 py-1.5 rounded-lg border text-foreground flex items-center gap-1 transition-colors ${
+                                      isResetting
+                                        ? 'border-gold bg-gold/15 text-gold'
+                                        : 'border-border hover:border-gold/50'
+                                    }`}
+                                  >
+                                    <KeyRound size={12} className="text-gold" /> Modifier MDP
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateUserMutation.mutate({
+                                        id: u.id,
+                                        status: u.status === 'active' ? 'suspended' : 'active',
+                                      })
+                                    }
+                                    className={`px-2.5 py-1.5 rounded-lg font-semibold ${
+                                      u.status === 'active'
+                                        ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                                        : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                    }`}
+                                  >
+                                    {u.status === 'active' ? 'Suspendre' : 'Réactiver'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Panneau inline pour définir un nouveau mot de passe au choix */}
+                              {isResetting && (
+                                <div className="pt-3 border-t border-border/60 flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                                  <div className="flex-1">
+                                    <label className="block text-[11px] font-semibold text-gold mb-1">
+                                      Nouveau mot de passe provisoire pour {u.email} (min. 8 caractères)
+                                    </label>
+                                    <div className="flex gap-2">
+                                      <input
+                                        type="text"
+                                        name={`reset_pwd_${u.id}`}
+                                        autoComplete="new-password"
+                                        value={resetPasswordValue}
+                                        onChange={(e) => setResetPasswordValue(e.target.value)}
+                                        placeholder="Saisissez le nouveau mot de passe..."
+                                        className="flex-1 px-3 py-1.5 rounded-lg bg-background border border-border/80 font-mono outline-none"
+                                      />
+                                      {resetPasswordValue && (
+                                        <button
+                                          type="button"
+                                          onClick={() => copyText(resetPasswordValue, `reset-${u.id}`, 'Mot de passe copié')}
+                                          title="Copier le mot de passe"
+                                          className="px-2.5 py-1.5 rounded-lg border border-border text-foreground hover:border-gold/50"
+                                        >
+                                          {copiedKey === `reset-${u.id}` ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setResetPasswordValue(generateStrongPassword())}
+                                        className="px-2.5 py-1.5 rounded-lg border border-gold/40 text-gold hover:bg-gold/10 font-semibold whitespace-nowrap"
+                                      >
+                                        Générer
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={updateUserMutation.isPending || resetPasswordValue.length < 8}
+                                      onClick={() =>
+                                        updateUserMutation.mutate({
+                                          id: u.id,
+                                          new_password: resetPasswordValue,
+                                        })
+                                      }
+                                      className="px-3.5 py-1.5 rounded-lg bg-gold text-slate-950 font-bold hover:bg-gold-light disabled:opacity-50"
+                                    >
+                                      {updateUserMutation.isPending ? 'Enregistrement...' : 'Valider MDP'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setResettingUserId(null);
+                                        setResetPasswordValue('');
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg border border-border text-muted-foreground hover:text-foreground"
+                                    >
+                                      Annuler
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const np = generateStrongPassword();
-                                  updateUserMutation.mutate({ id: u.id, new_password: np });
-                                  toast.info(`Nouveau mot de passe provisoire : ${np}`, { duration: 10000 });
-                                }}
-                                className="px-2.5 py-1.5 rounded-lg border border-border hover:border-gold/50 text-foreground flex items-center gap-1"
-                              >
-                                <KeyRound size={12} className="text-gold" /> Réinit. MDP
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateUserMutation.mutate({
-                                    id: u.id,
-                                    status: u.status === 'active' ? 'suspended' : 'active',
-                                  })
-                                }
-                                className={`px-2.5 py-1.5 rounded-lg font-semibold ${
-                                  u.status === 'active'
-                                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                                    : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                }`}
-                              >
-                                {u.status === 'active' ? 'Suspendre' : 'Réactiver'}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1044,34 +1256,73 @@ export default function AdminOrganizations() {
                       <UserPlus size={14} className="text-gold" /> Ajouter un compte Business supplémentaire
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        placeholder="Prénom"
-                        value={newExtraUser.first_name}
-                        onChange={(e) => setNewExtraUser({ ...newExtraUser, first_name: e.target.value })}
-                        className="px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Nom"
-                        value={newExtraUser.last_name}
-                        onChange={(e) => setNewExtraUser({ ...newExtraUser, last_name: e.target.value })}
-                        className="px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
-                      />
-                      <input
-                        type="email"
-                        placeholder="Email professionnel"
-                        value={newExtraUser.email}
-                        onChange={(e) => setNewExtraUser({ ...newExtraUser, email: e.target.value })}
-                        className="px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Mot de passe provisoire"
-                        value={newExtraUser.password}
-                        onChange={(e) => setNewExtraUser({ ...newExtraUser, password: e.target.value })}
-                        className="px-3 py-2 rounded-lg bg-background border border-border/80 font-mono outline-none"
-                      />
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1 text-foreground">Prénom</label>
+                        <input
+                          type="text"
+                          name="extra_user_first_name"
+                          autoComplete="off"
+                          placeholder="Prénom"
+                          value={newExtraUser.first_name}
+                          onChange={(e) => setNewExtraUser({ ...newExtraUser, first_name: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1 text-foreground">Nom</label>
+                        <input
+                          type="text"
+                          name="extra_user_last_name"
+                          autoComplete="off"
+                          placeholder="Nom"
+                          value={newExtraUser.last_name}
+                          onChange={(e) => setNewExtraUser({ ...newExtraUser, last_name: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1 text-foreground">Email professionnel *</label>
+                        <input
+                          type="email"
+                          name="extra_user_email"
+                          autoComplete="off"
+                          placeholder="prenom.nom@organisation.com"
+                          value={newExtraUser.email}
+                          onChange={(e) => setNewExtraUser({ ...newExtraUser, email: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-background border border-border/80 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold mb-1 text-foreground">Mot de passe provisoire (8+ car.) *</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            name="extra_user_temp_password"
+                            autoComplete="new-password"
+                            placeholder="Saisissez un mot de passe..."
+                            value={newExtraUser.password}
+                            onChange={(e) => setNewExtraUser({ ...newExtraUser, password: e.target.value })}
+                            className="flex-1 px-3 py-2 rounded-lg bg-background border border-border/80 font-mono outline-none"
+                          />
+                          {newExtraUser.password && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(newExtraUser.password, 'extra-pwd', 'Mot de passe copié')}
+                              title="Copier le mot de passe"
+                              className="px-2.5 py-2 rounded-lg border border-border text-foreground hover:border-gold/50"
+                            >
+                              {copiedKey === 'extra-pwd' ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setNewExtraUser({ ...newExtraUser, password: generateStrongPassword() })}
+                            className="px-2.5 py-2 rounded-lg border border-gold/40 text-gold hover:bg-gold/10 font-semibold whitespace-nowrap"
+                          >
+                            Générer
+                          </button>
+                        </div>
+                      </div>
                     </div>
                     <button
                       type="button"
