@@ -15,6 +15,8 @@ import {
   ExternalLink,
   Settings,
   Lock,
+  Coffee,
+  CalendarCheck,
 } from 'lucide-react';
 import { useBusinessAuth } from '@/contexts/BusinessAuthContext';
 
@@ -46,9 +48,13 @@ export default function BusinessDashboard() {
   const stats = data?.stats || {};
   const upcomingEvents = data?.upcoming_events || [];
   const recentRegistrations = data?.recent_registrations || [];
+  const recentCafeRequests = data?.recent_cafe_requests || [];
   const canViewEvents = hasGeneralPermission('events', 'view');
   const canCreateEvents = hasGeneralPermission('events', 'create');
   const canViewAttendees = hasEventModulePermission('attendees_crm', 'view');
+  const canViewCafe = hasGeneralPermission('cafe_rencontre', 'view');
+  const canViewCafeRequests = hasGeneralPermission('cafe_rencontre_requests', 'view');
+  const hasAnyMainModule = canViewEvents || canViewCafe || canViewCafeRequests;
 
   return (
     <div className="space-y-7">
@@ -86,6 +92,22 @@ export default function BusinessDashboard() {
                 <Calendar size={14} /> Créer un événement
               </Link>
             )}
+            {canViewCafe && (
+              <Link
+                to="/business/cafe-rencontre"
+                className="px-4 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-semibold flex items-center gap-2 transition-colors"
+              >
+                <Coffee size={14} /> Café Rencontre
+              </Link>
+            )}
+            {canViewCafeRequests && (
+              <Link
+                to="/business/cafe-rencontre/demandes"
+                className="px-4 py-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-semibold flex items-center gap-2 transition-colors"
+              >
+                <CalendarCheck size={14} /> Demandes RDV Café
+              </Link>
+            )}
             <Link
               to="/business/organization"
               className="px-4 py-2.5 rounded-xl border border-gold/30 bg-white/[0.03] hover:bg-gold/10 text-gold-light text-xs font-semibold flex items-center gap-2 transition-colors"
@@ -98,7 +120,7 @@ export default function BusinessDashboard() {
 
       {/* Statistiques autorisées (uniquement données réelles) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {canViewEvents ? (
+        {canViewEvents && (
           <>
             <div className="p-5 rounded-2xl border border-gold/20 bg-[#0d1116]">
               <div className="text-[11px] uppercase tracking-wider text-slate-400 flex items-center justify-between">
@@ -133,14 +155,6 @@ export default function BusinessDashboard() {
               <div className="text-[11px] text-slate-500 mt-1">Prochains rendez-vous</div>
             </div>
           </>
-        ) : (
-          <div className="sm:col-span-3 p-5 rounded-2xl border border-slate-800 bg-[#0d1116] flex items-center gap-3 text-xs text-slate-400">
-            <Lock size={18} className="text-gold shrink-0" />
-            <span>
-              Le module <strong className="text-white">Événements</strong> n&apos;est pas encore activé pour votre organisation.
-              Contactez MDIV Network pour ajuster vos accès.
-            </span>
-          </div>
         )}
 
         {canViewAttendees && (
@@ -153,6 +167,52 @@ export default function BusinessDashboard() {
               {stats.attendees_count ?? 0}
             </div>
             <div className="text-[11px] text-slate-400 mt-1">Inscriptions valides confirmées</div>
+          </div>
+        )}
+
+        {canViewCafe && (
+          <Link
+            to="/business/cafe-rencontre"
+            className="p-5 rounded-2xl border border-amber-500/25 bg-[#0d1116] hover:border-amber-400/50 transition-colors block"
+          >
+            <div className="text-[11px] uppercase tracking-wider text-amber-300/90 flex items-center justify-between">
+              <span>Campagnes Café Rencontre</span>
+              <Coffee size={15} className="text-amber-400" />
+            </div>
+            <div className="text-3xl font-display font-bold text-amber-300 mt-2">
+              {stats.cafe_campaigns_count ?? 0}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-1">
+              {stats.cafe_active_campaigns_count ?? 0} active(s) · Gérer les QR Codes
+            </div>
+          </Link>
+        )}
+
+        {canViewCafeRequests && (
+          <Link
+            to="/business/cafe-rencontre/demandes"
+            className="p-5 rounded-2xl border border-emerald-500/25 bg-[#0d1116] hover:border-emerald-400/50 transition-colors block"
+          >
+            <div className="text-[11px] uppercase tracking-wider text-emerald-300/90 flex items-center justify-between">
+              <span>Demandes RDV Café</span>
+              <CalendarCheck size={15} className="text-emerald-400" />
+            </div>
+            <div className="text-3xl font-display font-bold text-white mt-2">
+              {stats.cafe_requests_count ?? 0}
+            </div>
+            <div className="text-[11px] text-emerald-400 mt-1">
+              {stats.cafe_new_requests_count ?? 0} nouvelle(s) à traiter
+            </div>
+          </Link>
+        )}
+
+        {!hasAnyMainModule && (
+          <div className="sm:col-span-4 p-5 rounded-2xl border border-slate-800 bg-[#0d1116] flex items-center gap-3 text-xs text-slate-400">
+            <Lock size={18} className="text-gold shrink-0" />
+            <span>
+              Aucun module opérationnel n&apos;est encore activé pour votre organisation.
+              Contactez MDIV Network pour ajuster vos accès.
+            </span>
           </div>
         )}
       </div>
@@ -239,6 +299,45 @@ export default function BusinessDashboard() {
           </div>
         )}
       </div>
+
+      {/* Dernières demandes RDV Café Rencontre (si autorisé) */}
+      {canViewCafeRequests && (
+        <div className="rounded-2xl border border-slate-800/90 bg-[#0c1014] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+              <Coffee size={17} className="text-amber-400" /> Dernières demandes RDV Café Rencontre
+            </h2>
+            <Link to="/business/cafe-rencontre/demandes" className="text-xs text-gold hover:text-gold-light flex items-center gap-1">
+              Tout gérer <ArrowRight size={13} />
+            </Link>
+          </div>
+
+          {recentCafeRequests.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl">
+              Aucune demande de rendez-vous Café Rencontre enregistrée pour votre organisation.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {recentCafeRequests.map((req: any) => (
+                <div key={req.id} className="p-3.5 rounded-xl border border-slate-800 bg-white/[0.02] text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white truncate">{req.requester_name}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                      {req.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {req.company_name}{req.city ? ` · ${req.city}` : ''}
+                  </div>
+                  <div className="text-[11px] text-gold/90 truncate">
+                    {req.main_topic || req.campaign_title}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

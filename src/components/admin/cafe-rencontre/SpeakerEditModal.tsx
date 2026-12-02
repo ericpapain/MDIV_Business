@@ -31,9 +31,21 @@ interface SpeakerEditModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  mode?: 'admin' | 'business';
 }
 
-export function SpeakerEditModal({ campaignId, speaker, isOpen, onClose, onSuccess }: SpeakerEditModalProps) {
+function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
+  const token =
+    mode === 'business'
+      ? localStorage.getItem('mdiv_business_token')
+      : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export function SpeakerEditModal({ campaignId, speaker, isOpen, onClose, onSuccess, mode = 'admin' }: SpeakerEditModalProps) {
   const queryClient = useQueryClient();
 
   const [displayName, setDisplayName] = useState('');
@@ -75,7 +87,8 @@ export function SpeakerEditModal({ campaignId, speaker, isOpen, onClose, onSucce
 
       const res = await fetch('/api/cafe_rencontre.php?action=update_speaker', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({
           id: speaker.id,
           display_name: displayName,

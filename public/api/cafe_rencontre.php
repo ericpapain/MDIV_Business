@@ -5,6 +5,7 @@
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization, x-auth-token');
+header('Access-Control-Allow-Credentials: true');
 header('Content-Type: application/json; charset=UTF-8');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -15,7 +16,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 date_default_timezone_set('Europe/Paris');
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/rbac.php';
 $pdo = get_db_connection();
+ensure_rbac_tables($pdo);
 
 /**
  * Auto-initialisation garantie des tables Café Rencontre
@@ -104,9 +107,32 @@ function ensure_cafe_rencontre_tables(PDO $pdo) {
             INDEX `idx_cr_vis_camp` (`campaign_id`, `visited_at`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
 
+        // 5. Colonne organization_id non destructive pour l'isolation multi-organisations
+        $colChk = $pdo->query("SHOW COLUMNS FROM `cafe_rencontre_campaigns` LIKE 'organization_id'");
+        if ($colChk && !$colChk->fetch()) {
+            $pdo->exec("ALTER TABLE `cafe_rencontre_campaigns` ADD COLUMN `organization_id` INT NOT NULL DEFAULT 1 AFTER `id`, ADD INDEX `idx_cr_org` (`organization_id`)");
+        }
+
     } catch (Throwable $e) {
         error_log("ensure_cafe_rencontre_tables error: " . $e->getMessage());
     }
+}
+
+function assert_cafe_campaign_ownership(PDO $pdo, array $actor, int $campaignId): array {
+    $stmt = $pdo->prepare("SELECT * FROM cafe_rencontre_campaigns WHERE id = ? LIMIT 1");
+    $stmt->execute([$campaignId]);
+    $campaign = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$campaign) {
+        http_response_code(404);
+        echo json_encode(['success' => false, 'error' => 'Campagne introuvable']);
+        exit();
+    }
+    if ($actor['account_type'] !== 'mdiv_admin' && intval($campaign['organization_id'] ?? 1) !== intval($actor['organization_id'])) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'code' => 'FORBIDDEN_TENANT', 'error' => "Accès refusé : cette campagne appartient à une autre organisation."]);
+        exit();
+    }
+    return $campaign;
 }
 
 ensure_cafe_rencontre_tables($pdo);
@@ -184,20 +210,44 @@ try {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // 1. CAMPAGNES : LISTE & GESTION (ADMIN)
+    // 1. CAMPAGNES : LISTE & GESTION (ADMIN & BUSINESS ISOLÉ)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_campaigns') {
-        $stmt = $pdo->query("
-            SELECT c.*, 
-                   (SELECT COUNT(*) FROM cafe_rencontre_speakers s WHERE s.campaign_id = c.id AND s.is_active = 1) AS speakers_count,
-                   (SELECT COUNT(*) FROM cafe_rencontre_requests r WHERE r.campaign_id = c.id) AS requests_count
-            FROM cafe_rencontre_campaigns c
-            ORDER BY c.created_at DESC
-        ");
-        $campaigns = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        $actor = require_rbac_actor($pdo);
+        $canView = ($actor['account_type'] === 'mdiv_admin')
+            || has_general_permission($pdo, intval($actor['organization_id']), 'cafe_rencontre', 'view')
+            || has_general_permission($pdo, intval($actor['organization_id']), 'cafe_rencontre_requests', 'view');
+        if (!$canView) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'code' => 'FORBIDDEN_PERMISSION', 'error' => "Permission refusée : accès au module Café Rencontre non activé."]);
+            exit();
+        }
+
+        if ($actor['account_type'] === 'mdiv_admin') {
+            $stmt = $pdo->query("
+                SELECT c.*, 
+                       (SELECT COUNT(*) FROM cafe_rencontre_speakers s WHERE s.campaign_id = c.id AND s.is_active = 1) AS speakers_count,
+                       (SELECT COUNT(*) FROM cafe_rencontre_requests r WHERE r.campaign_id = c.id) AS requests_count
+                FROM cafe_rencontre_campaigns c
+                ORDER BY c.created_at DESC
+            ");
+            $campaigns = $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+        } else {
+            $stmt = $pdo->prepare("
+                SELECT c.*, 
+                       (SELECT COUNT(*) FROM cafe_rencontre_speakers s WHERE s.campaign_id = c.id AND s.is_active = 1) AS speakers_count,
+                       (SELECT COUNT(*) FROM cafe_rencontre_requests r WHERE r.campaign_id = c.id) AS requests_count
+                FROM cafe_rencontre_campaigns c
+                WHERE c.organization_id = ?
+                ORDER BY c.created_at DESC
+            ");
+            $stmt->execute([intval($actor['organization_id'])]);
+            $campaigns = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        }
 
         foreach ($campaigns as &$c) {
             $c['id'] = intval($c['id']);
+            $c['organization_id'] = intval($c['organization_id'] ?? 1);
             $c['is_active'] = (bool)intval($c['is_active']);
             $c['views_count'] = intval($c['views_count']);
             $c['speakers_count'] = intval($c['speakers_count']);
@@ -212,6 +262,9 @@ try {
     }
 
     if ($action === 'get_campaign') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'view');
+
         $id = intval($_GET['id'] ?? ($data['id'] ?? 0));
         $slug = trim($_GET['slug'] ?? ($data['slug'] ?? ''));
 
@@ -227,8 +280,14 @@ try {
 
         $campaign = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$campaign) throw new Exception("Campagne introuvable");
+        if ($actor['account_type'] !== 'mdiv_admin' && intval($campaign['organization_id'] ?? 1) !== intval($actor['organization_id'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'code' => 'FORBIDDEN_TENANT', 'error' => "Accès refusé : cette campagne appartient à une autre organisation."]);
+            exit();
+        }
 
         $campaign['id'] = intval($campaign['id']);
+        $campaign['organization_id'] = intval($campaign['organization_id'] ?? 1);
         $campaign['is_active'] = (bool)intval($campaign['is_active']);
         $campaign['views_count'] = intval($campaign['views_count']);
         $campaign['status_computed'] = compute_campaign_status($campaign);
@@ -270,7 +329,15 @@ try {
     }
 
     if ($action === 'save_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
         $id = intval($data['id'] ?? 0);
+        if ($id > 0) {
+            assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
+            assert_cafe_campaign_ownership($pdo, $actor, $id);
+        } else {
+            assert_general_permission($pdo, $actor, 'cafe_rencontre', 'create');
+        }
+
         $title = trim($data['title'] ?? '');
         $description = trim($data['description'] ?? '');
         $eventDate = !empty($data['event_date']) ? $data['event_date'] : null;
@@ -331,13 +398,15 @@ try {
             ]);
             $campaignId = $id;
         } else {
+            $ownerOrgId = ($actor['account_type'] === 'mdiv_admin') ? intval($data['organization_id'] ?? 1) : intval($actor['organization_id']);
             $stmt = $pdo->prepare("
                 INSERT INTO cafe_rencontre_campaigns (
-                    slug, title, description, event_date, location, image_url,
+                    organization_id, slug, title, description, event_date, location, image_url,
                     is_active, validity_type, starts_at, expires_at, contact_redirect_url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
+                $ownerOrgId,
                 $slug,
                 $title,
                 $description,
@@ -363,8 +432,11 @@ try {
     }
 
     if ($action === 'delete_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'delete');
         $id = intval($data['id'] ?? 0);
         if ($id <= 0) throw new Exception("ID de campagne invalide");
+        assert_cafe_campaign_ownership($pdo, $actor, $id);
 
         // Supprimer la campagne et ses intervenants associés
         $pdo->prepare("DELETE FROM cafe_rencontre_speakers WHERE campaign_id = ?")->execute([$id]);
@@ -375,8 +447,11 @@ try {
     }
 
     if ($action === 'toggle_campaign_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
         $id = intval($data['id'] ?? 0);
         if ($id <= 0) throw new Exception("ID de campagne invalide");
+        assert_cafe_campaign_ownership($pdo, $actor, $id);
 
         $stmt = $pdo->prepare("UPDATE cafe_rencontre_campaigns SET is_active = NOT is_active, updated_at = NOW() WHERE id = ?");
         $stmt->execute([$id]);
@@ -386,14 +461,12 @@ try {
     }
 
     if ($action === 'extend_campaign_validity' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
         $id = intval($data['id'] ?? 0);
         $hoursToAdd = intval($data['hours'] ?? 12);
         if ($id <= 0) throw new Exception("ID de campagne invalide");
-
-        $stmt = $pdo->prepare("SELECT * FROM cafe_rencontre_campaigns WHERE id = ?");
-        $stmt->execute([$id]);
-        $campaign = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$campaign) throw new Exception("Campagne introuvable");
+        $campaign = assert_cafe_campaign_ownership($pdo, $actor, $id);
 
         $baseTime = (!empty($campaign['expires_at']) && strtotime($campaign['expires_at']) > time())
             ? strtotime($campaign['expires_at'])
@@ -422,21 +495,34 @@ try {
     // 2. INTERVENANTS : SELECTION DEPUIS EVENT_ATTENDEES & GESTION
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_eligible_attendees') {
-        // Liste les personnes inscrites dans le CMS pour que l'admin puisse les sélectionner
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'view');
+
+        // Liste les personnes inscrites dans le CMS pour que l'admin ou l'organisation puisse les sélectionner
         $search = trim($_GET['search'] ?? '');
         $campaignId = intval($_GET['campaign_id'] ?? 0);
-
-        $sql = "SELECT id, event_id, first_name, last_name, email, phone, company, job_title, sector, photo_url, created_at 
-                FROM event_attendees WHERE 1=1";
-        $params = [];
-
-        if (!empty($search)) {
-            $sql .= " AND (first_name LIKE ? OR last_name LIKE ? OR company LIKE ? OR job_title LIKE ? OR email LIKE ?)";
-            $term = "%$search%";
-            $params = array_fill(0, 5, $term);
+        if ($campaignId > 0) {
+            assert_cafe_campaign_ownership($pdo, $actor, $campaignId);
         }
 
-        $sql .= " ORDER BY created_at DESC LIMIT 200";
+        $sql = "SELECT ea.id, ea.event_id, ea.first_name, ea.last_name, ea.email, ea.phone, ea.company, ea.job_title, ea.sector, ea.photo_url, ea.created_at 
+                FROM event_attendees ea
+                LEFT JOIN events e ON e.id = ea.event_id
+                WHERE 1=1";
+        $params = [];
+
+        if ($actor['account_type'] !== 'mdiv_admin') {
+            $sql .= " AND e.organization_id = ?";
+            $params[] = intval($actor['organization_id']);
+        }
+
+        if (!empty($search)) {
+            $sql .= " AND (ea.first_name LIKE ? OR ea.last_name LIKE ? OR ea.company LIKE ? OR ea.job_title LIKE ? OR ea.email LIKE ?)";
+            $term = "%$search%";
+            $params = array_merge($params, array_fill(0, 5, $term));
+        }
+
+        $sql .= " ORDER BY ea.created_at DESC LIMIT 200";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $attendees = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -461,10 +547,14 @@ try {
     }
 
     if ($action === 'add_speakers_to_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
+
         $campaignId = intval($data['campaign_id'] ?? 0);
         $attendeeIds = $data['attendee_ids'] ?? [];
 
         if ($campaignId <= 0) throw new Exception("ID de campagne invalide");
+        assert_cafe_campaign_ownership($pdo, $actor, $campaignId);
         if (empty($attendeeIds) || !is_array($attendeeIds)) throw new Exception("Aucun participant sélectionné");
 
         // Récupérer le sort_order maximum actuel
@@ -482,9 +572,14 @@ try {
             $chk->execute([$campaignId, $attId]);
             if ($chk->fetch()) continue;
 
-            // Récupérer le profil de l'inscrit
-            $attStmt = $pdo->prepare("SELECT * FROM event_attendees WHERE id = ?");
-            $attStmt->execute([$attId]);
+            // Récupérer le profil de l'inscrit (avec vérification d'isolation organisation)
+            if ($actor['account_type'] === 'mdiv_admin') {
+                $attStmt = $pdo->prepare("SELECT * FROM event_attendees WHERE id = ?");
+                $attStmt->execute([$attId]);
+            } else {
+                $attStmt = $pdo->prepare("SELECT ea.* FROM event_attendees ea INNER JOIN events e ON e.id = ea.event_id WHERE ea.id = ? AND e.organization_id = ?");
+                $attStmt->execute([$attId, intval($actor['organization_id'])]);
+            }
             $att = $attStmt->fetch(PDO::FETCH_ASSOC);
             if (!$att) continue;
 
@@ -528,8 +623,16 @@ try {
     }
 
     if ($action === 'update_speaker' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
+
         $speakerId = intval($data['id'] ?? 0);
         if ($speakerId <= 0) throw new Exception("ID d'intervenant invalide");
+        $spkChk = $pdo->prepare("SELECT campaign_id FROM cafe_rencontre_speakers WHERE id = ? LIMIT 1");
+        $spkChk->execute([$speakerId]);
+        $spkRow = $spkChk->fetch(PDO::FETCH_ASSOC);
+        if (!$spkRow) throw new Exception("Intervenant introuvable");
+        assert_cafe_campaign_ownership($pdo, $actor, intval($spkRow['campaign_id']));
 
         $displayName = trim($data['display_name'] ?? '');
         $jobTitle = trim($data['job_title'] ?? '');
@@ -583,8 +686,17 @@ try {
     }
 
     if ($action === 'remove_speaker' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
+
         $speakerId = intval($data['id'] ?? 0);
         if ($speakerId <= 0) throw new Exception("ID d'intervenant invalide");
+        $spkChk = $pdo->prepare("SELECT campaign_id FROM cafe_rencontre_speakers WHERE id = ? LIMIT 1");
+        $spkChk->execute([$speakerId]);
+        $spkRow = $spkChk->fetch(PDO::FETCH_ASSOC);
+        if ($spkRow) {
+            assert_cafe_campaign_ownership($pdo, $actor, intval($spkRow['campaign_id']));
+        }
 
         $stmt = $pdo->prepare("DELETE FROM cafe_rencontre_speakers WHERE id = ?");
         $stmt->execute([$speakerId]);
@@ -913,9 +1025,12 @@ try {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // 5. SUIVI & GESTION DES DEMANDES (ADMIN)
+    // 5. SUIVI & GESTION DES DEMANDES (ADMIN & BUSINESS ISOLÉ)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_requests') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'view');
+
         $campaignId = intval($_GET['campaign_id'] ?? 0);
         $speakerId = intval($_GET['speaker_id'] ?? 0);
         $status = trim($_GET['status'] ?? '');
@@ -932,6 +1047,11 @@ try {
             WHERE 1=1
         ";
         $params = [];
+
+        if ($actor['account_type'] !== 'mdiv_admin') {
+            $sql .= " AND c.organization_id = ?";
+            $params[] = intval($actor['organization_id']);
+        }
 
         if ($campaignId > 0) {
             $sql .= " AND r.campaign_id = ?";
@@ -1002,11 +1122,19 @@ try {
     }
 
     if ($action === 'update_request_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'edit');
+
         $requestId = intval($data['id'] ?? 0);
         $status = trim($data['status'] ?? '');
         $adminNotes = isset($data['admin_notes']) ? trim($data['admin_notes']) : null;
 
         if ($requestId <= 0) throw new Exception("ID de demande invalide");
+        $reqChk = $pdo->prepare("SELECT campaign_id FROM cafe_rencontre_requests WHERE id = ? LIMIT 1");
+        $reqChk->execute([$requestId]);
+        $reqRow = $reqChk->fetch(PDO::FETCH_ASSOC);
+        if (!$reqRow) throw new Exception("Demande introuvable");
+        assert_cafe_campaign_ownership($pdo, $actor, intval($reqRow['campaign_id']));
 
         $validStatuses = ['new', 'to_contact', 'contact_established', 'to_schedule', 'confirmed', 'completed', 'closed', 'cancelled'];
         if (!in_array($status, $validStatuses)) throw new Exception("Statut non reconnu");
@@ -1027,6 +1155,9 @@ try {
     // 6. EXPORT CSV DES DEMANDES (UTF-8 BOM & SANITIZED)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'export_requests_csv') {
+        $actor = require_rbac_actor($pdo);
+        assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'export');
+
         $campaignId = intval($_GET['campaign_id'] ?? 0);
         $speakerId = intval($_GET['speaker_id'] ?? 0);
         $status = trim($_GET['status'] ?? '');
@@ -1042,6 +1173,10 @@ try {
             WHERE 1=1
         ";
         $params = [];
+        if ($actor['account_type'] !== 'mdiv_admin') {
+            $sql .= " AND c.organization_id = ?";
+            $params[] = intval($actor['organization_id']);
+        }
         if ($campaignId > 0) { $sql .= " AND r.campaign_id = ?"; $params[] = $campaignId; }
         if ($speakerId > 0) { $sql .= " AND r.speaker_id = ?"; $params[] = $speakerId; }
         if (!empty($status) && $status !== 'all') { $sql .= " AND r.status = ?"; $params[] = $status; }

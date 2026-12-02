@@ -34,10 +34,30 @@ import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { CafeRencontreCampaign, CampaignValidityType } from '@/types/cafeRencontre';
 import { CampaignQrCodeCard } from '@/components/admin/cafe-rencontre/CampaignQrCodeCard';
+import { useBusinessAuth } from '@/contexts/BusinessAuthContext';
 
-export default function AdminCafeRencontreCampaigns() {
+function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
+  const token =
+    mode === 'business'
+      ? localStorage.getItem('mdiv_business_token')
+      : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?: 'admin' | 'business' }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const businessAuth = useBusinessAuth();
+  const basePath = mode === 'business' ? '/business/cafe-rencontre' : '/admin/cafe-rencontre';
+
+  const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'view');
+  const canCreate = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'create');
+  const canEdit = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'edit');
+  const canDelete = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'delete');
+  const canViewRequests = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'view');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expired' | 'disabled'>('all');
@@ -60,12 +80,16 @@ export default function AdminCafeRencontreCampaigns() {
 
   // Requête des campagnes
   const { data, isLoading } = useQuery<{ success: boolean; campaigns: CafeRencontreCampaign[] }>({
-    queryKey: ['admin-cafe-rencontre-campaigns'],
+    queryKey: ['admin-cafe-rencontre-campaigns', mode],
     queryFn: async () => {
-      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns');
+      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns', {
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
+      });
       const json = await res.json();
       return json;
-    }
+    },
+    enabled: canView,
   });
 
   const campaigns: CafeRencontreCampaign[] = data?.campaigns || [];
@@ -101,7 +125,8 @@ export default function AdminCafeRencontreCampaigns() {
     mutationFn: async () => {
       const res = await fetch('/api/cafe_rencontre.php?action=save_campaign', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({
           id: editingCampaign?.id || 0,
           title: formTitle,
@@ -128,7 +153,7 @@ export default function AdminCafeRencontreCampaigns() {
       setEditingCampaign(null);
       // Rediriger vers la configuration des intervenants si nouvelle création
       if (!editingCampaign && resData.campaign_id) {
-        navigate(`/admin/cafe-rencontre/campagnes/${resData.campaign_id}`);
+        navigate(`${basePath}/campagnes/${resData.campaign_id}`);
       }
     },
     onError: (err: any) => {
@@ -140,7 +165,8 @@ export default function AdminCafeRencontreCampaigns() {
     mutationFn: async (id: number) => {
       const res = await fetch('/api/cafe_rencontre.php?action=delete_campaign', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({ id })
       });
       const json = await res.json();
@@ -150,14 +176,16 @@ export default function AdminCafeRencontreCampaigns() {
     onSuccess: () => {
       toast.success("Campagne supprimée");
       queryClient.invalidateQueries({ queryKey: ['admin-cafe-rencontre-campaigns'] });
-    }
+    },
+    onError: (err: any) => toast.error(err.message || "Erreur de suppression"),
   });
 
   const toggleStatusMutation = useMutation({
     mutationFn: async (id: number) => {
       const res = await fetch('/api/cafe_rencontre.php?action=toggle_campaign_status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({ id })
       });
       const json = await res.json();
@@ -167,14 +195,16 @@ export default function AdminCafeRencontreCampaigns() {
     onSuccess: () => {
       toast.success("Statut mis à jour");
       queryClient.invalidateQueries({ queryKey: ['admin-cafe-rencontre-campaigns'] });
-    }
+    },
+    onError: (err: any) => toast.error(err.message || "Erreur"),
   });
 
   const extendValidityMutation = useMutation({
     mutationFn: async ({ id, hours }: { id: number; hours: number }) => {
       const res = await fetch('/api/cafe_rencontre.php?action=extend_campaign_validity', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({ id, hours })
       });
       const json = await res.json();
@@ -184,7 +214,8 @@ export default function AdminCafeRencontreCampaigns() {
     onSuccess: (data) => {
       toast.success(data.message || "Campagne prolongée avec succès !");
       queryClient.invalidateQueries({ queryKey: ['admin-cafe-rencontre-campaigns'] });
-    }
+    },
+    onError: (err: any) => toast.error(err.message || "Erreur"),
   });
 
   const handleOpenCreateModal = (camp?: CafeRencontreCampaign) => {
@@ -219,6 +250,18 @@ export default function AdminCafeRencontreCampaigns() {
     setIsCreateModalOpen(true);
   };
 
+  if (!canView) {
+    return (
+      <div className="p-8 rounded-2xl border border-amber-500/30 bg-[#0d1116] text-center space-y-2">
+        <Coffee className="w-8 h-8 text-amber-400 mx-auto" />
+        <h2 className="font-display text-lg font-bold text-white">Accès non autorisé</h2>
+        <p className="text-xs text-slate-400">
+          La permission <strong className="text-white">Café Rencontre (Consultation)</strong> n&apos;est pas activée pour votre organisation.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* ── 1. En-tête et Titre du Module ── */}
@@ -244,23 +287,27 @@ export default function AdminCafeRencontreCampaigns() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <Link to="/admin/cafe-rencontre/demandes">
-              <Button
-                variant="outline"
-                className="border-slate-800 bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-10 gap-2 cursor-pointer"
-              >
-                <Users className="w-4 h-4 text-amber-400" />
-                <span>Voir les Demandes ({stats.totalRequests})</span>
-              </Button>
-            </Link>
+            {canViewRequests && (
+              <Link to={`${basePath}/demandes`}>
+                <Button
+                  variant="outline"
+                  className="border-slate-800 bg-slate-900 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-10 gap-2 cursor-pointer"
+                >
+                  <Users className="w-4 h-4 text-amber-400" />
+                  <span>Voir les Demandes ({stats.totalRequests})</span>
+                </Button>
+              </Link>
+            )}
 
-            <Button
-              onClick={() => handleOpenCreateModal()}
-              className="bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-md gap-2 cursor-pointer transition-all active:scale-95"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              Nouvelle Campagne
-            </Button>
+            {canCreate && (
+              <Button
+                onClick={() => handleOpenCreateModal()}
+                className="bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-extrabold px-4 py-2.5 rounded-xl shadow-md gap-2 cursor-pointer transition-all active:scale-95"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                Nouvelle Campagne
+              </Button>
+            )}
           </div>
         </div>
 
@@ -403,7 +450,7 @@ export default function AdminCafeRencontreCampaigns() {
 
                   {/* Titre & Description */}
                   <Link
-                    to={`/admin/cafe-rencontre/campagnes/${camp.id}`}
+                    to={`${basePath}/campagnes/${camp.id}`}
                     className="font-display font-bold text-white text-lg hover:text-amber-400 transition-colors block"
                   >
                     {camp.title}
@@ -456,45 +503,51 @@ export default function AdminCafeRencontreCampaigns() {
                 {/* Actions au pied de la carte */}
                 <div className="pt-4 mt-4 border-t border-slate-800 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    {/* Prolonger la validité si expirée ou proche */}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => extendValidityMutation.mutate({ id: camp.id, hours: 12 })}
-                      title="Prolonger de 12 heures supplémentaires"
-                      className="border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
-                    >
-                      <RotateCw className="w-3 h-3 mr-1 text-emerald-400" /> +12h
-                    </Button>
+                    {canEdit && (
+                      <>
+                        {/* Prolonger la validité si expirée ou proche */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => extendValidityMutation.mutate({ id: camp.id, hours: 12 })}
+                          title="Prolonger de 12 heures supplémentaires"
+                          className="border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
+                        >
+                          <RotateCw className="w-3 h-3 mr-1 text-emerald-400" /> +12h
+                        </Button>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleOpenCreateModal(camp)}
-                      className="border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
-                      title="Modifier les informations de la campagne"
-                    >
-                      <Edit className="w-3 h-3" />
-                    </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleOpenCreateModal(camp)}
+                          className="border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
+                          title="Modifier les informations de la campagne"
+                        >
+                          <Edit className="w-3 h-3" />
+                        </Button>
+                      </>
+                    )}
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        if (confirm(`Voulez-vous vraiment supprimer la campagne "${camp.title}" ?`)) {
-                          deleteCampaignMutation.mutate(camp.id);
-                        }
-                      }}
-                      className="border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </Button>
+                    {canDelete && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          if (confirm(`Voulez-vous vraiment supprimer la campagne "${camp.title}" ?`)) {
+                            deleteCampaignMutation.mutate(camp.id);
+                          }
+                        }}
+                        className="border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 text-xs rounded-xl h-8 px-2.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </Button>
+                    )}
                   </div>
 
-                  <Link to={`/admin/cafe-rencontre/campagnes/${camp.id}`}>
+                  <Link to={`${basePath}/campagnes/${camp.id}`}>
                     <Button
                       type="button"
                       size="sm"

@@ -29,19 +29,34 @@ interface SpeakerSelectionModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  mode?: 'admin' | 'business';
 }
 
-export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess }: SpeakerSelectionModalProps) {
+function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
+  const token =
+    mode === 'business'
+      ? localStorage.getItem('mdiv_business_token')
+      : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess, mode = 'admin' }: SpeakerSelectionModalProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [selectedCompany, setSelectedCompany] = useState<string>('all');
   const [selectedAttendeeIds, setSelectedAttendeeIds] = useState<number[]>([]);
 
-  // Requête pour récupérer tous les inscrits du CMS
+  // Requête pour récupérer tous les inscrits autorisés
   const { data, isLoading } = useQuery<{ success: boolean; attendees: any[] }>({
-    queryKey: ['eligible-attendees-for-campaign', campaignId, search],
+    queryKey: ['eligible-attendees-for-campaign', mode, campaignId, search],
     queryFn: async () => {
-      const res = await fetch(`/api/cafe_rencontre.php?action=list_eligible_attendees&campaign_id=${campaignId}&search=${encodeURIComponent(search)}`);
+      const res = await fetch(`/api/cafe_rencontre.php?action=list_eligible_attendees&campaign_id=${campaignId}&search=${encodeURIComponent(search)}`, {
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
+      });
       const json = await res.json();
       return json;
     },
@@ -73,7 +88,8 @@ export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess }
     mutationFn: async (ids: number[]) => {
       const res = await fetch('/api/cafe_rencontre.php?action=add_speakers_to_campaign', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({
           campaign_id: campaignId,
           attendee_ids: ids

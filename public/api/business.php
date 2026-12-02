@@ -38,13 +38,20 @@ try {
         $perms = get_org_permissions_matrix($pdo, $orgId);
         $canViewEvents = $actor['account_type'] === 'mdiv_admin' || !empty($perms['general']['events']['can_view']);
         $canViewAtt = $actor['account_type'] === 'mdiv_admin' || ($canViewEvents && !empty($perms['event_modules']['attendees_crm']['can_view']));
+        $canViewCafe = $actor['account_type'] === 'mdiv_admin' || !empty($perms['general']['cafe_rencontre']['can_view']);
+        $canViewCafeReq = $actor['account_type'] === 'mdiv_admin' || !empty($perms['general']['cafe_rencontre_requests']['can_view']);
 
         $eventsCount = null;
         $upcomingCount = null;
         $publishedCount = null;
         $attendeesCount = null;
+        $cafeCampaignsCount = null;
+        $cafeActiveCampaignsCount = null;
+        $cafeRequestsCount = null;
+        $cafeNewRequestsCount = null;
         $upcoming = [];
         $recentRegs = [];
+        $recentCafeRequests = [];
 
         if ($canViewEvents) {
             $stE = $pdo->prepare("SELECT e.*, (SELECT COUNT(*) FROM event_attendees ea WHERE ea.event_id = e.id AND ea.status NOT IN ('cancelled','rejected','abandoned')) as attendees_count FROM events e WHERE e.organization_id = ? ORDER BY e.date ASC");
@@ -66,6 +73,36 @@ try {
             $attendeesCount = (int)$stAC->fetchColumn();
         }
 
+        if ($canViewCafe) {
+            try {
+                $stC = $pdo->prepare("SELECT is_active FROM cafe_rencontre_campaigns WHERE organization_id = ?");
+                $stC->execute([$orgId]);
+                $camps = $stC->fetchAll(PDO::FETCH_ASSOC);
+                $cafeCampaignsCount = count($camps);
+                $cafeActiveCampaignsCount = count(array_filter($camps, fn($c) => !empty($c['is_active'])));
+            } catch (Throwable $ignore) {
+                $cafeCampaignsCount = 0;
+                $cafeActiveCampaignsCount = 0;
+            }
+        }
+
+        if ($canViewCafeReq) {
+            try {
+                $stCR = $pdo->prepare("SELECT r.*, c.title AS campaign_title, s.display_name AS speaker_name FROM cafe_rencontre_requests r INNER JOIN cafe_rencontre_campaigns c ON c.id = r.campaign_id LEFT JOIN cafe_rencontre_speakers s ON s.id = r.speaker_id WHERE c.organization_id = ? ORDER BY r.created_at DESC LIMIT 6");
+                $stCR->execute([$orgId]);
+                $recentCafeRequests = $stCR->fetchAll(PDO::FETCH_ASSOC);
+
+                $stCRC = $pdo->prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN r.status = 'new' THEN 1 ELSE 0 END) AS new_cnt FROM cafe_rencontre_requests r INNER JOIN cafe_rencontre_campaigns c ON c.id = r.campaign_id WHERE c.organization_id = ?");
+                $stCRC->execute([$orgId]);
+                $crRow = $stCRC->fetch(PDO::FETCH_ASSOC);
+                $cafeRequestsCount = intval($crRow['total'] ?? 0);
+                $cafeNewRequestsCount = intval($crRow['new_cnt'] ?? 0);
+            } catch (Throwable $ignore) {
+                $cafeRequestsCount = 0;
+                $cafeNewRequestsCount = 0;
+            }
+        }
+
         echo json_encode([
             'success' => true,
             'data' => [
@@ -76,9 +113,14 @@ try {
                     'upcoming_events_count' => $upcomingCount,
                     'published_events_count' => $publishedCount,
                     'attendees_count' => $attendeesCount,
+                    'cafe_campaigns_count' => $cafeCampaignsCount,
+                    'cafe_active_campaigns_count' => $cafeActiveCampaignsCount,
+                    'cafe_requests_count' => $cafeRequestsCount,
+                    'cafe_new_requests_count' => $cafeNewRequestsCount,
                 ],
                 'upcoming_events' => $upcoming,
                 'recent_registrations' => $recentRegs,
+                'recent_cafe_requests' => $recentCafeRequests,
             ],
         ]);
         exit();

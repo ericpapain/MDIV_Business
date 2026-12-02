@@ -963,10 +963,26 @@ export class OrganizationService {
     const canViewAttendees =
       actor.accountType === 'mdiv_admin' ||
       (canViewEvents && Boolean(permissions.event_modules.attendees_crm?.can_view));
+    const canViewCafe = actor.accountType === 'mdiv_admin' || Boolean(permissions.general.cafe_rencontre?.can_view);
+    const canViewCafeRequests =
+      actor.accountType === 'mdiv_admin' || Boolean(permissions.general.cafe_rencontre_requests?.can_view);
 
     const now = Date.now();
     const orgEvents = (db.events || []).filter((e: any) => Number(e.organization_id || 1) === orgId);
     const orgEventIds = new Set(orgEvents.map((e: any) => Number(e.id)));
+
+    const orgCafeCampaigns = (db.cafe_rencontre_campaigns || []).filter(
+      (c: any) => Number(c.organization_id || 1) === orgId
+    );
+    const orgCafeCampaignIds = new Set(orgCafeCampaigns.map((c: any) => Number(c.id)));
+    const orgCafeRequests = (db.cafe_rencontre_requests || []).filter((r: any) =>
+      orgCafeCampaignIds.has(Number(r.campaign_id))
+    );
+    const recentCafeRequests = canViewCafeRequests
+      ? [...orgCafeRequests]
+          .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+          .slice(0, 6)
+      : [];
 
     const validAttendees = (db.event_attendees || []).filter(
       (a: any) =>
@@ -1026,9 +1042,18 @@ export class OrganizationService {
           ? orgEvents.filter((e: any) => (e.publication_status || 'published') === 'published').length
           : null,
         attendees_count: canViewAttendees ? validAttendees.length : null,
+        cafe_campaigns_count: canViewCafe ? orgCafeCampaigns.length : null,
+        cafe_active_campaigns_count: canViewCafe
+          ? orgCafeCampaigns.filter((c: any) => Boolean(c.is_active)).length
+          : null,
+        cafe_requests_count: canViewCafeRequests ? orgCafeRequests.length : null,
+        cafe_new_requests_count: canViewCafeRequests
+          ? orgCafeRequests.filter((r: any) => r.status === 'new').length
+          : null,
       },
       upcoming_events: upcomingEvents,
       recent_registrations: recentRegistrations,
+      recent_cafe_requests: recentCafeRequests,
     };
   }
 }

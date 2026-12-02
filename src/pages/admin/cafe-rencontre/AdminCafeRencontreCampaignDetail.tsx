@@ -35,11 +35,26 @@ import { CafeRencontreCampaign, CafeRencontreSpeaker } from '@/types/cafeRencont
 import { SpeakerSelectionModal } from '@/components/admin/cafe-rencontre/SpeakerSelectionModal';
 import { SpeakerEditModal } from '@/components/admin/cafe-rencontre/SpeakerEditModal';
 import { CampaignQrCodeCard } from '@/components/admin/cafe-rencontre/CampaignQrCodeCard';
+import { useBusinessAuth } from '@/contexts/BusinessAuthContext';
 
-export default function AdminCafeRencontreCampaignDetail() {
+function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
+  const token =
+    mode === 'business'
+      ? localStorage.getItem('mdiv_business_token')
+      : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export default function AdminCafeRencontreCampaignDetail({ mode = 'admin' }: { mode?: 'admin' | 'business' }) {
   const { id } = useParams<{ id: string }>();
   const campaignId = Number(id);
   const queryClient = useQueryClient();
+  const businessAuth = useBusinessAuth();
+  const basePath = mode === 'business' ? '/business/cafe-rencontre' : '/admin/cafe-rencontre';
+  const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'view');
 
   const [activeTab, setActiveTab] = useState<'speakers' | 'qrcode' | 'settings'>('speakers');
   const [isSelectModalOpen, setIsSelectModalOpen] = useState(false);
@@ -51,13 +66,16 @@ export default function AdminCafeRencontreCampaignDetail() {
     campaign: CafeRencontreCampaign;
     speakers: CafeRencontreSpeaker[];
   }>({
-    queryKey: ['admin-cafe-rencontre-campaign', campaignId],
+    queryKey: ['admin-cafe-rencontre-campaign', mode, campaignId],
     queryFn: async () => {
-      const res = await fetch(`/api/cafe_rencontre.php?action=get_campaign&id=${campaignId}`);
+      const res = await fetch(`/api/cafe_rencontre.php?action=get_campaign&id=${campaignId}`, {
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
+      });
       const json = await res.json();
       return json;
     },
-    enabled: campaignId > 0
+    enabled: campaignId > 0 && canView
   });
 
   const campaign = data?.campaign;
@@ -68,7 +86,8 @@ export default function AdminCafeRencontreCampaignDetail() {
     mutationFn: async (speakerId: number) => {
       const res = await fetch('/api/cafe_rencontre.php?action=remove_speaker', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({ id: speakerId })
       });
       const json = await res.json();
@@ -78,14 +97,16 @@ export default function AdminCafeRencontreCampaignDetail() {
     onSuccess: () => {
       toast.success("Intervenant retiré de cette campagne");
       refetch();
-    }
+    },
+    onError: (err: any) => toast.error(err.message || "Erreur"),
   });
 
   const toggleSpeakerStatusMutation = useMutation({
     mutationFn: async (speaker: CafeRencontreSpeaker) => {
       const res = await fetch('/api/cafe_rencontre.php?action=update_speaker', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({
           id: speaker.id,
           display_name: speaker.display_name,
@@ -99,7 +120,8 @@ export default function AdminCafeRencontreCampaignDetail() {
     onSuccess: () => {
       toast.success("Statut de l'intervenant modifié");
       refetch();
-    }
+    },
+    onError: (err: any) => toast.error(err.message || "Erreur"),
   });
 
   if (isLoading) {
@@ -116,7 +138,7 @@ export default function AdminCafeRencontreCampaignDetail() {
       <div className="py-20 text-center text-slate-500 space-y-3">
         <AlertCircle className="w-12 h-12 text-rose-500 mx-auto" />
         <h4 className="text-lg font-bold text-white">Campagne introuvable</h4>
-        <Link to="/admin/cafe-rencontre">
+        <Link to={basePath}>
           <Button variant="outline" className="mt-2 text-xs">
             <ArrowLeft className="w-4 h-4 mr-1.5" /> Retour aux campagnes
           </Button>
@@ -132,7 +154,7 @@ export default function AdminCafeRencontreCampaignDetail() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <Link
-              to="/admin/cafe-rencontre"
+              to={basePath}
               className="w-9 h-9 rounded-xl bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center transition-colors shrink-0"
               title="Retour aux campagnes"
             >
@@ -384,6 +406,7 @@ export default function AdminCafeRencontreCampaignDetail() {
         isOpen={isSelectModalOpen}
         onClose={() => setIsSelectModalOpen(false)}
         onSuccess={() => refetch()}
+        mode={mode}
       />
 
       {/* Modale d'Édition du Profil Public */}
@@ -393,6 +416,7 @@ export default function AdminCafeRencontreCampaignDetail() {
         isOpen={Boolean(editingSpeaker)}
         onClose={() => setEditingSpeaker(null)}
         onSuccess={() => refetch()}
+        mode={mode}
       />
     </div>
   );
