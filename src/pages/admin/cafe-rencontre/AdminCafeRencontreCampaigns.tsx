@@ -52,6 +52,8 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
   const navigate = useNavigate();
   const businessAuth = useBusinessAuth();
   const basePath = mode === 'business' ? '/business/cafe-rencontre' : '/admin/cafe-rencontre';
+  const scopeParam = mode === 'business' ? 'scope=business' : 'scope=mdiv_admin';
+  const cacheScope = mode === 'business' ? `business-${businessAuth.organization?.id || 0}` : 'admin';
 
   const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'view');
   const canCreate = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'create');
@@ -80,9 +82,9 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
 
   // Requête des campagnes
   const { data, isLoading } = useQuery<{ success: boolean; campaigns: CafeRencontreCampaign[] }>({
-    queryKey: ['admin-cafe-rencontre-campaigns', mode],
+    queryKey: ['admin-cafe-rencontre-campaigns', cacheScope],
     queryFn: async () => {
-      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=list_campaigns&${scopeParam}`, {
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
       });
@@ -123,7 +125,7 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
   // Mutations
   const saveCampaignMutation = useMutation({
     mutationFn: async () => {
-      const res = await fetch('/api/cafe_rencontre.php?action=save_campaign', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=save_campaign&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
@@ -163,7 +165,7 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
 
   const deleteCampaignMutation = useMutation({
     mutationFn: async (id: number) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=delete_campaign', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=delete_campaign&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
@@ -182,7 +184,7 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
 
   const toggleStatusMutation = useMutation({
     mutationFn: async (id: number) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=toggle_campaign_status', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=toggle_campaign_status&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
@@ -201,7 +203,7 @@ export default function AdminCafeRencontreCampaigns({ mode = 'admin' }: { mode?:
 
   const extendValidityMutation = useMutation({
     mutationFn: async ({ id, hours }: { id: number; hours: number }) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=extend_campaign_validity', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=extend_campaign_validity&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',

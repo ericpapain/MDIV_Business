@@ -45,6 +45,7 @@ function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
 
 export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess, mode = 'admin' }: SpeakerSelectionModalProps) {
   const queryClient = useQueryClient();
+  const scopeParam = mode === 'business' ? 'scope=business' : 'scope=mdiv_admin';
   const [search, setSearch] = useState('');
   const [selectedCompany, setSelectedCompany] = useState<string>('all');
   const [selectedAttendeeIds, setSelectedAttendeeIds] = useState<number[]>([]);
@@ -53,7 +54,7 @@ export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess, 
   const { data, isLoading } = useQuery<{ success: boolean; attendees: any[] }>({
     queryKey: ['eligible-attendees-for-campaign', mode, campaignId, search],
     queryFn: async () => {
-      const res = await fetch(`/api/cafe_rencontre.php?action=list_eligible_attendees&campaign_id=${campaignId}&search=${encodeURIComponent(search)}`, {
+      const res = await fetch(`/api/cafe_rencontre.php?action=list_eligible_attendees&${scopeParam}&campaign_id=${campaignId}&search=${encodeURIComponent(search)}`, {
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
       });
@@ -86,7 +87,7 @@ export function SpeakerSelectionModal({ campaignId, isOpen, onClose, onSuccess, 
   // Mutation d'ajout des intervenants à la campagne
   const addSpeakersMutation = useMutation({
     mutationFn: async (ids: number[]) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=add_speakers_to_campaign', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=add_speakers_to_campaign&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',

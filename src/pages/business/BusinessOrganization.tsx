@@ -1,15 +1,25 @@
 // src/pages/business/BusinessOrganization.tsx
 // Consultation et mise à jour des informations de son organisation + aperçu lecture seule des permissions MDIV
 
-import React, { useState, useEffect } from 'react';
-import { Building2, Save, Shield, Loader2, Lock } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Building2, Save, Shield, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useBusinessAuth } from '@/contexts/BusinessAuthContext';
-import { PermissionsMatrixEditor } from '@/components/admin/organizations/PermissionsMatrixEditor';
+import { GENERAL_PERMISSIONS_CATALOG, EVENT_MODULES_CATALOG } from '@/types/organization';
 
 export default function BusinessOrganization() {
   const { organization, permissions, getAuthHeaders, refreshSession } = useBusinessAuth();
   const [saving, setSaving] = useState(false);
+
+  const activeGeneralAccess = useMemo(
+    () => GENERAL_PERMISSIONS_CATALOG.filter((item) => Boolean(permissions?.general?.[item.key]?.can_view)),
+    [permissions]
+  );
+
+  const activeEventModules = useMemo(() => {
+    if (!permissions?.general?.events?.can_view) return [];
+    return EVENT_MODULES_CATALOG.filter((mod) => Boolean(permissions?.event_modules?.[mod.key]?.can_view));
+  }, [permissions]);
   const [form, setForm] = useState({
     contact_name: '',
     phone: '',
@@ -144,17 +154,52 @@ export default function BusinessOrganization() {
         </div>
       </form>
 
-      {/* Aperçu en lecture seule des permissions accordées par MDIV */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-            <Shield size={17} className="text-gold" /> Vos droits &amp; permissions actifs
-          </h2>
-          <span className="text-[11px] text-slate-400 flex items-center gap-1">
-            <Lock size={12} className="text-gold" /> Lecture seule (attribués par MDIV Admin)
-          </span>
-        </div>
-        <PermissionsMatrixEditor value={permissions} onChange={() => {}} readOnly />
+      {/* Liste épurée uniquement des accès activés (aucun module non autorisé ni détail de matrice) */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0c1014] p-6 space-y-4">
+        <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+          <Shield size={17} className="text-gold" /> Vos accès activés
+        </h2>
+
+        {activeGeneralAccess.length === 0 && activeEventModules.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            Aucun module n&apos;est encore activé pour votre organisation.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {activeGeneralAccess.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {activeGeneralAccess.map((item) => (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold/10 border border-gold/30 text-xs font-semibold text-gold-light"
+                  >
+                    <CheckCircle2 size={13} className="text-gold shrink-0" />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {activeEventModules.length > 0 && (
+              <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Modules événementiels activés
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {activeEventModules.map((mod) => (
+                    <span
+                      key={mod.key}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-semibold text-emerald-300"
+                    >
+                      <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                      {mod.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

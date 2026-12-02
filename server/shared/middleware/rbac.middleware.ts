@@ -65,9 +65,9 @@ export function resolveRbacActor(
 
   const candidates: (string | null)[] =
     preferredScope === 'mdiv_admin'
-      ? [bearerToken, adminCookieToken, businessCookieToken]
+      ? [bearerToken, adminCookieToken]
       : preferredScope === 'business'
-      ? [bearerToken, businessCookieToken, adminCookieToken]
+      ? [bearerToken, businessCookieToken]
       : [bearerToken, adminCookieToken, businessCookieToken];
 
   let decoded = null;
@@ -75,6 +75,9 @@ export function resolveRbacActor(
     if (!cand) continue;
     const verified = verifySignedJwt(cand);
     if (verified) {
+      if (preferredScope === 'business' && verified.account_type !== 'business') {
+        continue;
+      }
       decoded = verified;
       break;
     }

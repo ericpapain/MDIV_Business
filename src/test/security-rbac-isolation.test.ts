@@ -589,4 +589,83 @@ describe('MDIV Multi-Organisations — Sécurité, RBAC, Isolation 3x3, Inscript
       expect(bizAttempt.status).toBe(403);
     });
   });
+
+  // ─── 12.6 TESTS ISOLATION STRICTE CAFÉ RENCONTRE & DEMANDES RDV ───────────
+  describe('12.6 Isolation stricte Café Rencontre & Demandes RDV Café', () => {
+    it('cloisonne totalement les campagnes et demandes entre MDIV Admin et chaque organisation', async () => {
+      // 1. Par défaut ABC n'a pas Café Rencontre -> 403
+      const deniedList = await callApi('/api/cafe_rencontre.php?action=list_campaigns&scope=business', {
+        token: abcToken,
+      });
+      expect(deniedList.status).toBe(403);
+
+      // 2. Activer Café Rencontre + Demandes RDV pour ABC (et consultation pour XYZ)
+      await callApi('/api/organizations.php?action=save_permissions', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          organization_id: orgAbcId,
+          permissions: {
+            general: {
+              cafe_rencontre: { can_view: true, can_create: true, can_edit: true, can_delete: true, can_export: false },
+              cafe_rencontre_requests: { can_view: true, can_create: false, can_edit: true, can_delete: false, can_export: true },
+            },
+          },
+        },
+      });
+      await callApi('/api/organizations.php?action=save_permissions', {
+        method: 'POST',
+        token: adminToken,
+        body: {
+          organization_id: orgXyzId,
+          permissions: {
+            general: {
+              cafe_rencontre: { can_view: true, can_create: false, can_edit: false, can_delete: false, can_export: false },
+              cafe_rencontre_requests: { can_view: true, can_create: false, can_edit: false, can_delete: false, can_export: false },
+            },
+          },
+        },
+      });
+
+      // 3. Avant création, ABC ne doit voir AUCUNE campagne de MDIV Admin (0 campagne) — même si un cookie Admin traîne dans le navigateur
+      const abcBefore = await callApi('/api/cafe_rencontre.php?action=list_campaigns&scope=business', {
+        token: abcToken,
+        cookie: `mdiv_admin_jwt=${encodeURIComponent(adminToken)}`,
+      });
+      expect(abcBefore.status).toBe(200);
+      expect(abcBefore.body.campaigns.length).toBe(0);
+
+      // 4. ABC crée sa propre campagne Café Rencontre
+      const created = await callApi('/api/cafe_rencontre.php?action=save_campaign&scope=business', {
+        method: 'POST',
+        token: abcToken,
+        body: { title: 'Café ABC Privé', location: 'Lyon', validity_type: '24h' },
+      });
+      expect(created.status).toBe(200);
+      const abcCampId = created.body.campaign_id;
+
+      // 5. ABC voit UNIQUEMENT sa campagne (jamais celle de MDIV), XYZ voit 0 campagne, Admin voit TOUTES
+      const abcAfter = await callApi('/api/cafe_rencontre.php?action=list_campaigns&scope=business', {
+        token: abcToken,
+      });
+      expect(abcAfter.body.campaigns.map((c: any) => c.id)).toEqual([abcCampId]);
+
+      const xyzList = await callApi('/api/cafe_rencontre.php?action=list_campaigns&scope=business', {
+        token: xyzToken,
+      });
+      expect(xyzList.body.campaigns.length).toBe(0);
+
+      const adminList = await callApi('/api/cafe_rencontre.php?action=list_campaigns&scope=mdiv_admin', {
+        token: adminToken,
+      });
+      expect(adminList.body.campaigns.some((c: any) => c.id === abcCampId)).toBe(true);
+      expect(adminList.body.campaigns.length).toBeGreaterThanOrEqual(2);
+
+      // 6. XYZ ne peut pas accéder au détail de la campagne d'ABC (403)
+      const crossGet = await callApi(`/api/cafe_rencontre.php?action=get_campaign&id=${abcCampId}&scope=business`, {
+        token: xyzToken,
+      });
+      expect(crossGet.status).toBe(403);
+    });
+  });
 });
