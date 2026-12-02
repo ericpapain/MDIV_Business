@@ -35,9 +35,25 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
 import { CafeRencontreRequest, RequestStatus } from '@/types/cafeRencontre';
+import { useBusinessAuth } from '@/contexts/BusinessAuthContext';
 
-export default function AdminCafeRencontreRequests() {
+function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
+  const token =
+    mode === 'business'
+      ? localStorage.getItem('mdiv_business_token')
+      : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 'admin' | 'business' }) {
   const queryClient = useQueryClient();
+  const businessAuth = useBusinessAuth();
+  const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'view');
+  const canEdit = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'edit');
+  const canExport = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'export');
 
   const [search, setSearch] = useState('');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('all');
@@ -57,7 +73,7 @@ export default function AdminCafeRencontreRequests() {
     requests: CafeRencontreRequest[];
     stats: Record<string, number>;
   }>({
-    queryKey: ['admin-cafe-rencontre-requests', selectedCampaignId, selectedStatus, search, selectedCity],
+    queryKey: ['admin-cafe-rencontre-requests', mode, selectedCampaignId, selectedStatus, search, selectedCity],
     queryFn: async () => {
       let url = `/api/cafe_rencontre.php?action=list_requests`;
       if (selectedCampaignId !== 'all') url += `&campaign_id=${selectedCampaignId}`;
@@ -65,19 +81,27 @@ export default function AdminCafeRencontreRequests() {
       if (search) url += `&search=${encodeURIComponent(search)}`;
       if (selectedCity) url += `&city=${encodeURIComponent(selectedCity)}`;
 
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
+      });
       const json = await res.json();
       return json;
-    }
+    },
+    enabled: canView,
   });
 
   // Requête des campagnes pour le filtre
   const { data: campaignsData } = useQuery<{ success: boolean; campaigns: any[] }>({
-    queryKey: ['admin-cafe-rencontre-campaigns-list-simple'],
+    queryKey: ['admin-cafe-rencontre-campaigns-list-simple', mode],
     queryFn: async () => {
-      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns');
+      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns', {
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
+      });
       return res.json();
-    }
+    },
+    enabled: canView,
   });
 
   const rawRequests: CafeRencontreRequest[] = data?.requests || [];
@@ -111,9 +135,11 @@ export default function AdminCafeRencontreRequests() {
   const updateStatusMutation = useMutation({
     mutationFn: async () => {
       if (!activeRequestModal) return;
+      if (!canEdit) throw new Error("Permission de modification requise.");
       const res = await fetch('/api/cafe_rencontre.php?action=update_request_status', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getCafeAuthHeaders(mode),
+        credentials: 'include',
         body: JSON.stringify({
           id: activeRequestModal.id,
           status: modalStatus,
@@ -151,11 +177,16 @@ export default function AdminCafeRencontreRequests() {
 
   // Export CSV complet UTF-8 BOM
   const handleExportCsv = () => {
+    const token =
+      mode === 'business'
+        ? localStorage.getItem('mdiv_business_token')
+        : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
     let url = `/api/cafe_rencontre.php?action=export_requests_csv`;
     if (selectedCampaignId !== 'all') url += `&campaign_id=${selectedCampaignId}`;
     if (selectedSpeakerId !== 'all') url += `&speaker_id=${selectedSpeakerId}`;
     if (selectedStatus !== 'all') url += `&status=${selectedStatus}`;
     url += `&include_notes=1`;
+    if (token) url += `&token=${encodeURIComponent(token)}`;
     window.open(url, '_blank');
     toast.success("Téléchargement du fichier CSV complet lancé !");
   };
@@ -183,6 +214,18 @@ export default function AdminCafeRencontreRequests() {
     afternoon: 'Après-midi'
   };
 
+  if (!canView) {
+    return (
+      <div className="p-8 rounded-2xl border border-amber-500/30 bg-[#0d1116] text-center space-y-2">
+        <Coffee className="w-8 h-8 text-amber-400 mx-auto" />
+        <h2 className="font-display text-lg font-bold text-white">Accès non autorisé</h2>
+        <p className="text-xs text-slate-400">
+          La permission <strong className="text-white">Demandes RDV Café (Consultation)</strong> n&apos;est pas activée pour votre organisation.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* ── 1. En-tête & Export ── */}
@@ -208,16 +251,18 @@ export default function AdminCafeRencontreRequests() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleExportCsv}
-              className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs rounded-xl h-10 gap-2 cursor-pointer font-bold shadow-sm"
-              title="Télécharger l'ensemble des données du formulaire au format CSV pour Excel"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-              <span>Exporter en CSV (Toutes les infos)</span>
-            </Button>
+            {canExport && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleExportCsv}
+                className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs rounded-xl h-10 gap-2 cursor-pointer font-bold shadow-sm"
+                title="Télécharger l'ensemble des données du formulaire au format CSV pour Excel"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <span>Exporter en CSV (Toutes les infos)</span>
+              </Button>
+            )}
           </div>
         </div>
 

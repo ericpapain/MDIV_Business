@@ -4,6 +4,8 @@
 import type { RequestContext, ParsedRequest } from '../../shared/types/http.types';
 import { sendJson, handleHttpError } from '../../shared/errors/error-handler';
 import { getDb, saveDb } from '../../database/db-connection';
+import { requireAuthenticatedActor, assertGeneralPermission } from '../../shared/middleware/rbac.middleware';
+import { organizationService } from '../organizations/organization.service';
 import type { CafeRencontreCampaign, CafeRencontreSpeaker, CafeRencontreRequest } from '../../../src/types/cafeRencontre';
 
 function slugify(text: string): string {
@@ -90,15 +92,38 @@ function ensureCollections() {
   if (!Array.isArray(db.cafe_rencontre_visits)) {
     db.cafe_rencontre_visits = [];
   }
-  saveDb(db);
+  // Backfill non destructif de organization_id = 1 (MDIV Network) pour les campagnes existantes
+  let backfilled = false;
+  for (const c of db.cafe_rencontre_campaigns) {
+    if (!c.organization_id || Number(c.organization_id) <= 0) {
+      c.organization_id = 1;
+      backfilled = true;
+    }
+  }
+  if (backfilled) saveDb(db);
+  else saveDb(db);
 }
 
 export class CafeRencontreController {
   async handleRequest(ctx: RequestContext, parsed: ParsedRequest) {
-    const { res, method, urlObj } = ctx;
+    const { req, res, method, urlObj } = ctx;
     const action = urlObj.searchParams.get('action') || parsed.fields?.action;
     ensureCollections();
     const db = getDb();
+
+    // Helper d'isolation stricte par organisation pour une campagne Café Rencontre
+    const assertCampaignOwnership = (actor: any, campaign: any): boolean => {
+      if (actor.accountType === 'mdiv_admin') return true;
+      if (Number(campaign?.organization_id || 1) !== Number(actor.organizationId)) {
+        sendJson(res, 403, {
+          success: false,
+          code: 'FORBIDDEN_TENANT',
+          error: "Accès refusé : cette campagne Café Rencontre appartient à une autre organisation.",
+        });
+        return false;
+      }
+      return true;
+    };
 
     try {
       // 0. INIT SCHEMA
@@ -106,14 +131,35 @@ export class CafeRencontreController {
         return sendJson(res, 200, { success: true, message: 'Schéma Café Rencontre initialisé' });
       }
 
-      // 1. LISTE DES CAMPAGNES (ADMIN)
+      // 1. LISTE DES CAMPAGNES (ADMIN & BUSINESS ISOLÉ)
       if (action === 'list_campaigns') {
-        const campaigns = (db.cafe_rencontre_campaigns || []).map((c: any) => {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        const canViewCampaigns =
+          actor.accountType === 'mdiv_admin' ||
+          organizationService.hasGeneralPermission(actor.organizationId, 'cafe_rencontre', 'view') ||
+          organizationService.hasGeneralPermission(actor.organizationId, 'cafe_rencontre_requests', 'view');
+        if (!canViewCampaigns) {
+          return sendJson(res, 403, {
+            success: false,
+            code: 'FORBIDDEN_PERMISSION',
+            error: "Permission refusée : l'accès au module Café Rencontre n'est pas activé pour votre organisation.",
+          });
+        }
+
+        const rawList = (db.cafe_rencontre_campaigns || []).filter((c: any) =>
+          actor.accountType === 'mdiv_admin'
+            ? true
+            : Number(c.organization_id || 1) === Number(actor.organizationId)
+        );
+
+        const campaigns = rawList.map((c: any) => {
           const speakersCount = (db.cafe_rencontre_speakers || []).filter((s: any) => s.campaign_id === c.id && s.is_active).length;
           const requestsCount = (db.cafe_rencontre_requests || []).filter((r: any) => r.campaign_id === c.id).length;
           const statusComputed = computeStatus(c);
           return {
             ...c,
+            organization_id: Number(c.organization_id || 1),
             speakers_count: speakersCount,
             requests_count: requestsCount,
             status_computed: statusComputed,
@@ -125,6 +171,10 @@ export class CafeRencontreController {
 
       // 2. DÉTAIL D'UNE CAMPAGNE
       if (action === 'get_campaign') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'view')) return;
+
         const id = Number(urlObj.searchParams.get('id') || parsed.fields?.id || 0);
         const slug = urlObj.searchParams.get('slug') || parsed.fields?.slug;
 
@@ -134,6 +184,7 @@ export class CafeRencontreController {
         if (!campaign) {
           return sendJson(res, 404, { success: false, error: 'Campagne introuvable' });
         }
+        if (!assertCampaignOwnership(actor, campaign)) return;
 
         const speakers = (db.cafe_rencontre_speakers || [])
           .filter((s: any) => s.campaign_id === campaign.id)
@@ -151,6 +202,7 @@ export class CafeRencontreController {
           success: true,
           campaign: {
             ...campaign,
+            organization_id: Number(campaign.organization_id || 1),
             status_computed: statusComputed,
             is_expired: statusComputed === 'expired'
           },
@@ -160,8 +212,17 @@ export class CafeRencontreController {
 
       // 3. ENREGISTRER UNE CAMPAGNE (CRÉATION / MODIFICATION)
       if (action === 'save_campaign' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+
         const data = parsed.fields || {};
         const id = Number(data.id || 0);
+        if (id > 0) {
+          if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+        } else {
+          if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'create')) return;
+        }
+
         const title = (data.title || '').trim();
         if (!title) throw new Error("Le titre de la campagne est obligatoire");
 
@@ -180,6 +241,8 @@ export class CafeRencontreController {
         if (id > 0) {
           const idx = db.cafe_rencontre_campaigns.findIndex((c: any) => c.id === id);
           if (idx === -1) throw new Error("Campagne inexistante");
+          if (!assertCampaignOwnership(actor, db.cafe_rencontre_campaigns[idx])) return;
+
           savedCampaign = {
             ...db.cafe_rencontre_campaigns[idx],
             slug,
@@ -198,8 +261,10 @@ export class CafeRencontreController {
           db.cafe_rencontre_campaigns[idx] = savedCampaign;
         } else {
           const nextId = (db.cafe_rencontre_campaigns || []).reduce((max: number, c: any) => Math.max(max, c.id || 0), 0) + 1;
+          const ownerOrgId = actor.accountType === 'mdiv_admin' ? Number(data.organization_id || 1) : Number(actor.organizationId);
           savedCampaign = {
             id: nextId,
+            organization_id: ownerOrgId,
             slug,
             title,
             description: data.description || '',
@@ -227,7 +292,15 @@ export class CafeRencontreController {
 
       // 4. SUPPRESSION D'UNE CAMPAGNE
       if (action === 'delete_campaign' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'delete')) return;
+
         const id = Number(parsed.fields?.id || 0);
+        const existing = (db.cafe_rencontre_campaigns || []).find((c: any) => c.id === id);
+        if (!existing) return sendJson(res, 404, { success: false, error: 'Campagne introuvable' });
+        if (!assertCampaignOwnership(actor, existing)) return;
+
         db.cafe_rencontre_campaigns = (db.cafe_rencontre_campaigns || []).filter((c: any) => c.id !== id);
         db.cafe_rencontre_speakers = (db.cafe_rencontre_speakers || []).filter((s: any) => s.campaign_id !== id);
         saveDb(db);
@@ -236,21 +309,31 @@ export class CafeRencontreController {
 
       // 5. BASCULER STATUT ACTIF/INACTIF
       if (action === 'toggle_campaign_status' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+
         const id = Number(parsed.fields?.id || 0);
         const c = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === id);
-        if (c) {
-          c.is_active = !c.is_active;
-          saveDb(db);
-        }
+        if (!c) return sendJson(res, 404, { success: false, error: 'Campagne introuvable' });
+        if (!assertCampaignOwnership(actor, c)) return;
+
+        c.is_active = !c.is_active;
+        saveDb(db);
         return sendJson(res, 200, { success: true, message: 'Statut mis à jour' });
       }
 
       // 6. PROLONGER LA VALIDITÉ
       if (action === 'extend_campaign_validity' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+
         const id = Number(parsed.fields?.id || 0);
         const hours = Number(parsed.fields?.hours || 12);
         const c = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === id);
         if (!c) throw new Error("Campagne introuvable");
+        if (!assertCampaignOwnership(actor, c)) return;
 
         const baseTime = (c.expires_at && new Date(c.expires_at).getTime() > Date.now())
           ? new Date(c.expires_at).getTime()
@@ -268,27 +351,47 @@ export class CafeRencontreController {
 
       // 7. LISTE DES INSCRITS ÉLIGIBLES
       if (action === 'list_eligible_attendees') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'view')) return;
+
         const search = (urlObj.searchParams.get('search') || '').toLowerCase();
         const campaignId = Number(urlObj.searchParams.get('campaign_id') || 0);
+        if (campaignId > 0) {
+          const camp = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === campaignId);
+          if (camp && !assertCampaignOwnership(actor, camp)) return;
+        }
 
         const currentSpeakers = (db.cafe_rencontre_speakers || [])
           .filter((s: any) => s.campaign_id === campaignId)
           .map((s: any) => s.attendee_id);
 
-        let attendees = (db.event_attendees || []).map((a: any) => ({
-          id: a.id,
-          first_name: a.first_name,
-          last_name: a.last_name,
-          full_name: `${a.first_name || ''} ${a.last_name || ''}`.trim(),
-          email: a.email,
-          phone: a.phone,
-          company: a.company,
-          job_title: a.job_title,
-          sector: a.sector,
-          photo_url: a.photo_url,
-          created_at: a.created_at,
-          is_already_selected: currentSpeakers.includes(a.id)
-        }));
+        // Isolation stricte : un compte Business ne voit que les inscrits de SES propres événements
+        const orgEventIds =
+          actor.accountType === 'mdiv_admin'
+            ? null
+            : new Set(
+                (db.events || [])
+                  .filter((e: any) => Number(e.organization_id || 1) === Number(actor.organizationId))
+                  .map((e: any) => Number(e.id))
+              );
+
+        let attendees = (db.event_attendees || [])
+          .filter((a: any) => (orgEventIds ? orgEventIds.has(Number(a.event_id)) : true))
+          .map((a: any) => ({
+            id: a.id,
+            first_name: a.first_name,
+            last_name: a.last_name,
+            full_name: `${a.first_name || ''} ${a.last_name || ''}`.trim(),
+            email: a.email,
+            phone: a.phone,
+            company: a.company,
+            job_title: a.job_title,
+            sector: a.sector,
+            photo_url: a.photo_url,
+            created_at: a.created_at,
+            is_already_selected: currentSpeakers.includes(a.id)
+          }));
 
         if (search) {
           attendees = attendees.filter((a: any) =>
@@ -304,11 +407,27 @@ export class CafeRencontreController {
 
       // 8. AJOUTER DES INTERVENANTS À UNE CAMPAGNE
       if (action === 'add_speakers_to_campaign' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+
         const campaignId = Number(parsed.fields?.campaign_id || 0);
         const attendeeIds: number[] = Array.isArray(parsed.fields?.attendee_ids) ? parsed.fields.attendee_ids : [];
 
         if (campaignId <= 0) throw new Error("ID de campagne invalide");
+        const camp = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === campaignId);
+        if (!camp) throw new Error("Campagne introuvable");
+        if (!assertCampaignOwnership(actor, camp)) return;
         if (attendeeIds.length === 0) throw new Error("Aucun participant sélectionné");
+
+        const orgEventIds =
+          actor.accountType === 'mdiv_admin'
+            ? null
+            : new Set(
+                (db.events || [])
+                  .filter((e: any) => Number(e.organization_id || 1) === Number(actor.organizationId))
+                  .map((e: any) => Number(e.id))
+              );
 
         let maxOrder = (db.cafe_rencontre_speakers || [])
           .filter((s: any) => s.campaign_id === campaignId)
@@ -321,6 +440,7 @@ export class CafeRencontreController {
 
           const att = (db.event_attendees || []).find((a: any) => a.id === attId);
           if (!att) continue;
+          if (orgEventIds && !orgEventIds.has(Number(att.event_id))) continue;
 
           maxOrder++;
           const nextId = (db.cafe_rencontre_speakers || []).reduce((max: number, s: any) => Math.max(max, s.id || 0), 0) + 1;
@@ -352,10 +472,16 @@ export class CafeRencontreController {
 
       // 9. METTRE À JOUR UN INTERVENANT
       if (action === 'update_speaker' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+
         const data = parsed.fields || {};
         const id = Number(data.id || 0);
         const spk = (db.cafe_rencontre_speakers || []).find((s: any) => s.id === id);
         if (!spk) throw new Error("Intervenant introuvable");
+        const camp = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === spk.campaign_id);
+        if (camp && !assertCampaignOwnership(actor, camp)) return;
 
         spk.display_name = (data.display_name || '').trim() || spk.display_name;
         spk.job_title = data.job_title || '';
@@ -376,7 +502,16 @@ export class CafeRencontreController {
 
       // 10. RETIRER UN INTERVENANT
       if (action === 'remove_speaker' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
+
         const id = Number(parsed.fields?.id || 0);
+        const spk = (db.cafe_rencontre_speakers || []).find((s: any) => s.id === id);
+        if (spk) {
+          const camp = (db.cafe_rencontre_campaigns || []).find((x: any) => x.id === spk.campaign_id);
+          if (camp && !assertCampaignOwnership(actor, camp)) return;
+        }
         db.cafe_rencontre_speakers = (db.cafe_rencontre_speakers || []).filter((s: any) => s.id !== id);
         saveDb(db);
         return sendJson(res, 200, { success: true, message: 'Intervenant retiré de la campagne' });
@@ -553,15 +688,31 @@ export class CafeRencontreController {
         });
       }
 
-      // 13. LISTE DES DEMANDES (ADMIN)
+      // 13. LISTE DES DEMANDES (ADMIN & BUSINESS ISOLÉ)
       if (action === 'list_requests') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'view')) return;
+
         const campaignId = Number(urlObj.searchParams.get('campaign_id') || 0);
         const speakerId = Number(urlObj.searchParams.get('speaker_id') || 0);
         const status = urlObj.searchParams.get('status') || '';
         const search = (urlObj.searchParams.get('search') || '').toLowerCase();
         const city = (urlObj.searchParams.get('city') || '').toLowerCase();
 
-        let reqs = [...(db.cafe_rencontre_requests || [])];
+        // Isolation stricte : un compte Business ne voit que les demandes des campagnes de SON organisation
+        const allowedCampaignIds =
+          actor.accountType === 'mdiv_admin'
+            ? null
+            : new Set(
+                (db.cafe_rencontre_campaigns || [])
+                  .filter((c: any) => Number(c.organization_id || 1) === Number(actor.organizationId))
+                  .map((c: any) => Number(c.id))
+              );
+
+        let reqs = [...(db.cafe_rencontre_requests || [])].filter((r: any) =>
+          allowedCampaignIds ? allowedCampaignIds.has(Number(r.campaign_id)) : true
+        );
 
         if (campaignId > 0) reqs = reqs.filter((r: any) => r.campaign_id === campaignId);
         if (speakerId > 0) reqs = reqs.filter((r: any) => r.speaker_id === speakerId);
@@ -598,19 +749,77 @@ export class CafeRencontreController {
 
       // 14. METTRE À JOUR LE STATUT D'UNE DEMANDE
       if (action === 'update_request_status' && method === 'POST') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'edit')) return;
+
         const id = Number(parsed.fields?.id || 0);
         const status = parsed.fields?.status;
         const notes = parsed.fields?.admin_notes;
 
-        const req = (db.cafe_rencontre_requests || []).find((r: any) => r.id === id);
-        if (!req) throw new Error("Demande introuvable");
+        const targetReq = (db.cafe_rencontre_requests || []).find((r: any) => r.id === id);
+        if (!targetReq) throw new Error("Demande introuvable");
 
-        if (status) req.status = status;
-        if (notes !== undefined) req.admin_notes = notes;
-        req.updated_at = new Date().toISOString();
+        const camp = (db.cafe_rencontre_campaigns || []).find((c: any) => Number(c.id) === Number(targetReq.campaign_id));
+        if (camp && !assertCampaignOwnership(actor, camp)) return;
+
+        if (status) targetReq.status = status;
+        if (notes !== undefined) targetReq.admin_notes = notes;
+        targetReq.updated_at = new Date().toISOString();
 
         saveDb(db);
         return sendJson(res, 200, { success: true, message: 'Statut mis à jour' });
+      }
+
+      // 15. EXPORT CSV DES DEMANDES
+      if (action === 'export_requests_csv') {
+        const actor = requireAuthenticatedActor(req, res, urlObj);
+        if (!actor) return;
+        if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'export')) return;
+
+        const campaignId = Number(urlObj.searchParams.get('campaign_id') || 0);
+        const speakerId = Number(urlObj.searchParams.get('speaker_id') || 0);
+        const status = urlObj.searchParams.get('status') || '';
+        const includeNotes = urlObj.searchParams.get('include_notes') === '1';
+
+        const allowedCampaignIds =
+          actor.accountType === 'mdiv_admin'
+            ? null
+            : new Set(
+                (db.cafe_rencontre_campaigns || [])
+                  .filter((c: any) => Number(c.organization_id || 1) === Number(actor.organizationId))
+                  .map((c: any) => Number(c.id))
+              );
+
+        let rows = [...(db.cafe_rencontre_requests || [])].filter((r: any) =>
+          allowedCampaignIds ? allowedCampaignIds.has(Number(r.campaign_id)) : true
+        );
+        if (campaignId > 0) rows = rows.filter((r: any) => r.campaign_id === campaignId);
+        if (speakerId > 0) rows = rows.filter((r: any) => r.speaker_id === speakerId);
+        if (status && status !== 'all') rows = rows.filter((r: any) => r.status === status);
+
+        const esc = (v: any) => {
+          let s = String(v ?? '');
+          if (/^[=+\-@]/.test(s)) s = `'${s}`;
+          return `"${s.replace(/"/g, '""')}"`;
+        };
+        const headers = ['ID', 'Date', 'Campagne', 'Intervenant', 'Statut', 'Demandeur', 'Entreprise', 'Email', 'Téléphone', 'Sujet', 'Ville'];
+        if (includeNotes) headers.push('Notes Internes');
+        const lines = [headers.map(esc).join(';')];
+        for (const r of rows) {
+          const cols = [
+            r.id, r.created_at, r.campaign_title || '', r.speaker_name || '', r.status || '',
+            r.requester_name || '', r.company_name || '', r.email || '', r.phone || '',
+            r.main_topic || '', r.city || '',
+          ];
+          if (includeNotes) cols.push(r.admin_notes || '');
+          lines.push(cols.map(esc).join(';'));
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/csv; charset=UTF-8');
+        res.setHeader('Content-Disposition', `attachment; filename="cafe_rencontre_demandes_${new Date().toISOString().slice(0, 10)}.csv"`);
+        res.end('\uFEFF' + lines.join('\r\n'));
+        return;
       }
 
       return sendJson(res, 400, { error: `Action Café Rencontre non reconnue : ${action}` });

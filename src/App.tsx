@@ -297,6 +297,9 @@ const App = () => (
                     <Route path="/business" element={<BusinessLayout />}>
                         <Route index element={<BusinessDashboard />} />
                         <Route path="events" element={<BusinessEvents />} />
+                        <Route path="cafe-rencontre" element={<AdminCafeRencontreCampaigns mode="business" />} />
+                        <Route path="cafe-rencontre/campagnes/:id" element={<AdminCafeRencontreCampaignDetail mode="business" />} />
+                        <Route path="cafe-rencontre/demandes" element={<AdminCafeRencontreRequests mode="business" />} />
                         <Route path="organization" element={<BusinessOrganization />} />
                         <Route path="settings" element={<BusinessSettings />} />
                     </Route>
