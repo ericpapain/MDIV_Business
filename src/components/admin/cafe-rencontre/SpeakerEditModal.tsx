@@ -85,7 +85,8 @@ export function SpeakerEditModal({ campaignId, speaker, isOpen, onClose, onSucce
         .map(s => s.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/cafe_rencontre.php?action=update_speaker', {
+      const scopeParam = mode === 'business' ? 'scope=business' : 'scope=mdiv_admin';
+      const res = await fetch(`/api/cafe_rencontre.php?action=update_speaker&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',

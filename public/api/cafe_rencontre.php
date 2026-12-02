@@ -143,6 +143,8 @@ $data = json_decode($rawInput, true) ?: $_POST;
 if (empty($action) && isset($data['action'])) {
     $action = $data['action'];
 }
+$rawScope = $_GET['scope'] ?? ($data['scope'] ?? null);
+$preferredScope = ($rawScope === 'business' || $rawScope === 'mdiv_admin') ? $rawScope : null;
 
 // Fonction utilitaire de slugification robuste avec conversion des accents français
 function slugify($text) {
@@ -213,7 +215,7 @@ try {
     // 1. CAMPAGNES : LISTE & GESTION (ADMIN & BUSINESS ISOLÉ)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_campaigns') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         $canView = ($actor['account_type'] === 'mdiv_admin')
             || has_general_permission($pdo, intval($actor['organization_id']), 'cafe_rencontre', 'view')
             || has_general_permission($pdo, intval($actor['organization_id']), 'cafe_rencontre_requests', 'view');
@@ -262,7 +264,7 @@ try {
     }
 
     if ($action === 'get_campaign') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'view');
 
         $id = intval($_GET['id'] ?? ($data['id'] ?? 0));
@@ -329,7 +331,7 @@ try {
     }
 
     if ($action === 'save_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         $id = intval($data['id'] ?? 0);
         if ($id > 0) {
             assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
@@ -432,7 +434,7 @@ try {
     }
 
     if ($action === 'delete_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'delete');
         $id = intval($data['id'] ?? 0);
         if ($id <= 0) throw new Exception("ID de campagne invalide");
@@ -447,7 +449,7 @@ try {
     }
 
     if ($action === 'toggle_campaign_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
         $id = intval($data['id'] ?? 0);
         if ($id <= 0) throw new Exception("ID de campagne invalide");
@@ -461,7 +463,7 @@ try {
     }
 
     if ($action === 'extend_campaign_validity' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
         $id = intval($data['id'] ?? 0);
         $hoursToAdd = intval($data['hours'] ?? 12);
@@ -495,7 +497,7 @@ try {
     // 2. INTERVENANTS : SELECTION DEPUIS EVENT_ATTENDEES & GESTION
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_eligible_attendees') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'view');
 
         // Liste les personnes inscrites dans le CMS pour que l'admin ou l'organisation puisse les sélectionner
@@ -547,7 +549,7 @@ try {
     }
 
     if ($action === 'add_speakers_to_campaign' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
 
         $campaignId = intval($data['campaign_id'] ?? 0);
@@ -623,7 +625,7 @@ try {
     }
 
     if ($action === 'update_speaker' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
 
         $speakerId = intval($data['id'] ?? 0);
@@ -686,7 +688,7 @@ try {
     }
 
     if ($action === 'remove_speaker' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre', 'edit');
 
         $speakerId = intval($data['id'] ?? 0);
@@ -1028,7 +1030,7 @@ try {
     // 5. SUIVI & GESTION DES DEMANDES (ADMIN & BUSINESS ISOLÉ)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'list_requests') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'view');
 
         $campaignId = intval($_GET['campaign_id'] ?? 0);
@@ -1122,7 +1124,7 @@ try {
     }
 
     if ($action === 'update_request_status' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'edit');
 
         $requestId = intval($data['id'] ?? 0);
@@ -1155,7 +1157,7 @@ try {
     // 6. EXPORT CSV DES DEMANDES (UTF-8 BOM & SANITIZED)
     // ─────────────────────────────────────────────────────────────
     if ($action === 'export_requests_csv') {
-        $actor = require_rbac_actor($pdo);
+        $actor = require_rbac_actor($pdo, $preferredScope);
         assert_general_permission($pdo, $actor, 'cafe_rencontre_requests', 'export');
 
         $campaignId = intval($_GET['campaign_id'] ?? 0);

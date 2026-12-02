@@ -108,6 +108,9 @@ export class CafeRencontreController {
   async handleRequest(ctx: RequestContext, parsed: ParsedRequest) {
     const { req, res, method, urlObj } = ctx;
     const action = urlObj.searchParams.get('action') || parsed.fields?.action;
+    const rawScope = urlObj.searchParams.get('scope') || parsed.fields?.scope;
+    const preferredScope: 'business' | 'mdiv_admin' | undefined =
+      rawScope === 'business' ? 'business' : rawScope === 'mdiv_admin' ? 'mdiv_admin' : undefined;
     ensureCollections();
     const db = getDb();
 
@@ -133,12 +136,12 @@ export class CafeRencontreController {
 
       // 1. LISTE DES CAMPAGNES (ADMIN & BUSINESS ISOLÉ)
       if (action === 'list_campaigns') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         const canViewCampaigns =
           actor.accountType === 'mdiv_admin' ||
-          organizationService.hasGeneralPermission(actor.organizationId, 'cafe_rencontre', 'view') ||
-          organizationService.hasGeneralPermission(actor.organizationId, 'cafe_rencontre_requests', 'view');
+          organizationService.hasGeneralPermission(actor, 'cafe_rencontre', 'view') ||
+          organizationService.hasGeneralPermission(actor, 'cafe_rencontre_requests', 'view');
         if (!canViewCampaigns) {
           return sendJson(res, 403, {
             success: false,
@@ -171,7 +174,7 @@ export class CafeRencontreController {
 
       // 2. DÉTAIL D'UNE CAMPAGNE
       if (action === 'get_campaign') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'view')) return;
 
@@ -212,7 +215,7 @@ export class CafeRencontreController {
 
       // 3. ENREGISTRER UNE CAMPAGNE (CRÉATION / MODIFICATION)
       if (action === 'save_campaign' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
 
         const data = parsed.fields || {};
@@ -292,7 +295,7 @@ export class CafeRencontreController {
 
       // 4. SUPPRESSION D'UNE CAMPAGNE
       if (action === 'delete_campaign' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'delete')) return;
 
@@ -309,7 +312,7 @@ export class CafeRencontreController {
 
       // 5. BASCULER STATUT ACTIF/INACTIF
       if (action === 'toggle_campaign_status' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
 
@@ -325,7 +328,7 @@ export class CafeRencontreController {
 
       // 6. PROLONGER LA VALIDITÉ
       if (action === 'extend_campaign_validity' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
 
@@ -351,7 +354,7 @@ export class CafeRencontreController {
 
       // 7. LISTE DES INSCRITS ÉLIGIBLES
       if (action === 'list_eligible_attendees') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'view')) return;
 
@@ -407,7 +410,7 @@ export class CafeRencontreController {
 
       // 8. AJOUTER DES INTERVENANTS À UNE CAMPAGNE
       if (action === 'add_speakers_to_campaign' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
 
@@ -472,7 +475,7 @@ export class CafeRencontreController {
 
       // 9. METTRE À JOUR UN INTERVENANT
       if (action === 'update_speaker' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
 
@@ -502,7 +505,7 @@ export class CafeRencontreController {
 
       // 10. RETIRER UN INTERVENANT
       if (action === 'remove_speaker' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre', 'edit')) return;
 
@@ -690,7 +693,7 @@ export class CafeRencontreController {
 
       // 13. LISTE DES DEMANDES (ADMIN & BUSINESS ISOLÉ)
       if (action === 'list_requests') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'view')) return;
 
@@ -749,7 +752,7 @@ export class CafeRencontreController {
 
       // 14. METTRE À JOUR LE STATUT D'UNE DEMANDE
       if (action === 'update_request_status' && method === 'POST') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'edit')) return;
 
@@ -773,7 +776,7 @@ export class CafeRencontreController {
 
       // 15. EXPORT CSV DES DEMANDES
       if (action === 'export_requests_csv') {
-        const actor = requireAuthenticatedActor(req, res, urlObj);
+        const actor = requireAuthenticatedActor(req, res, urlObj, preferredScope);
         if (!actor) return;
         if (!assertGeneralPermission(actor, res, 'cafe_rencontre_requests', 'export')) return;
 

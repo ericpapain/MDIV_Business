@@ -302,8 +302,36 @@ function resolve_rbac_actor(PDO $pdo, ?string $preferredScope = null): array {
         @session_start();
     }
 
-    // 1. Session PHP historique Admin MDIV (uniquement si pas de scope business exclusif)
-    if ($preferredScope !== 'business' && !empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
+    // 1. Extraction JWT Bearer ou Cookies dédiés (TOUJOURS prioritaire sur $_SESSION si un Bearer explicite est fourni)
+    $bearer = get_bearer_token();
+    $adminCookie = $_COOKIE['mdiv_admin_jwt'] ?? null;
+    $bizCookie = $_COOKIE['mdiv_business_jwt'] ?? null;
+
+    if ($preferredScope === 'business') {
+        // En scope Business strict, ne JAMAIS retomber sur le cookie ou la session PHP Admin MDIV
+        $candidates = [$bearer, $bizCookie];
+    } elseif ($preferredScope === 'mdiv_admin') {
+        $candidates = [$bearer, $adminCookie];
+    } else {
+        $candidates = [$bearer, $adminCookie, $bizCookie];
+    }
+
+    $payload = null;
+    foreach ($candidates as $tok) {
+        if (!$tok) continue;
+        $v = verify_jwt($tok);
+        if ($v && !empty($v['account_type'])) {
+            // En scope business strict, rejeter un token admin qui traînerait
+            if ($preferredScope === 'business' && $v['account_type'] !== 'business') {
+                continue;
+            }
+            $payload = $v;
+            break;
+        }
+    }
+
+    // 2. Fallback Session PHP historique Admin MDIV uniquement hors scope Business et si aucun JWT valide n'a été résolu
+    if (!$payload && $preferredScope !== 'business' && !empty($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in'] === true) {
         return [
             'actor' => [
                 'account_type' => 'mdiv_admin',
@@ -313,25 +341,6 @@ function resolve_rbac_actor(PDO $pdo, ?string $preferredScope = null): array {
                 'role' => 'MDIV_ADMIN',
             ]
         ];
-    }
-
-    // 2. Extraction JWT Bearer ou Cookies dédiés
-    $bearer = get_bearer_token();
-    $adminCookie = $_COOKIE['mdiv_admin_jwt'] ?? null;
-    $bizCookie = $_COOKIE['mdiv_business_jwt'] ?? null;
-
-    $candidates = $preferredScope === 'business'
-        ? [$bearer, $bizCookie, $adminCookie]
-        : [$bearer, $adminCookie, $bizCookie];
-
-    $payload = null;
-    foreach ($candidates as $tok) {
-        if (!$tok) continue;
-        $v = verify_jwt($tok);
-        if ($v && !empty($v['account_type'])) {
-            $payload = $v;
-            break;
-        }
     }
 
     if (!$payload) {
@@ -408,6 +417,12 @@ function require_rbac_actor(PDO $pdo, ?string $preferredScope = null): array {
         exit();
     }
     return $res['actor'];
+}
+
+function has_general_permission(PDO $pdo, int $orgId, string $permKey, string $action = 'view'): bool {
+    $matrix = get_org_permissions_matrix($pdo, $orgId);
+    $flag = 'can_' . $action;
+    return !empty($matrix['general'][$permKey][$flag]);
 }
 
 function assert_general_permission(PDO $pdo, array $actor, string $permKey, string $action = 'view'): void {

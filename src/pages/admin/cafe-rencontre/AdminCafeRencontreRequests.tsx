@@ -51,6 +51,8 @@ function getCafeAuthHeaders(mode: 'admin' | 'business'): HeadersInit {
 export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 'admin' | 'business' }) {
   const queryClient = useQueryClient();
   const businessAuth = useBusinessAuth();
+  const scopeParam = mode === 'business' ? 'scope=business' : 'scope=mdiv_admin';
+  const cacheScope = mode === 'business' ? `business-${businessAuth.organization?.id || 0}` : 'admin';
   const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'view');
   const canEdit = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'edit');
   const canExport = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre_requests', 'export');
@@ -73,9 +75,9 @@ export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 
     requests: CafeRencontreRequest[];
     stats: Record<string, number>;
   }>({
-    queryKey: ['admin-cafe-rencontre-requests', mode, selectedCampaignId, selectedStatus, search, selectedCity],
+    queryKey: ['admin-cafe-rencontre-requests', cacheScope, selectedCampaignId, selectedStatus, search, selectedCity],
     queryFn: async () => {
-      let url = `/api/cafe_rencontre.php?action=list_requests`;
+      let url = `/api/cafe_rencontre.php?action=list_requests&${scopeParam}`;
       if (selectedCampaignId !== 'all') url += `&campaign_id=${selectedCampaignId}`;
       if (selectedStatus !== 'all') url += `&status=${selectedStatus}`;
       if (search) url += `&search=${encodeURIComponent(search)}`;
@@ -93,9 +95,9 @@ export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 
 
   // Requête des campagnes pour le filtre
   const { data: campaignsData } = useQuery<{ success: boolean; campaigns: any[] }>({
-    queryKey: ['admin-cafe-rencontre-campaigns-list-simple', mode],
+    queryKey: ['admin-cafe-rencontre-campaigns-list-simple', cacheScope],
     queryFn: async () => {
-      const res = await fetch('/api/cafe_rencontre.php?action=list_campaigns', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=list_campaigns&${scopeParam}`, {
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
       });
@@ -136,7 +138,7 @@ export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 
     mutationFn: async () => {
       if (!activeRequestModal) return;
       if (!canEdit) throw new Error("Permission de modification requise.");
-      const res = await fetch('/api/cafe_rencontre.php?action=update_request_status', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=update_request_status&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
@@ -181,7 +183,7 @@ export default function AdminCafeRencontreRequests({ mode = 'admin' }: { mode?: 
       mode === 'business'
         ? localStorage.getItem('mdiv_business_token')
         : localStorage.getItem('mdiv_admin_token') || localStorage.getItem('mdiv_token');
-    let url = `/api/cafe_rencontre.php?action=export_requests_csv`;
+    let url = `/api/cafe_rencontre.php?action=export_requests_csv&${scopeParam}`;
     if (selectedCampaignId !== 'all') url += `&campaign_id=${selectedCampaignId}`;
     if (selectedSpeakerId !== 'all') url += `&speaker_id=${selectedSpeakerId}`;
     if (selectedStatus !== 'all') url += `&status=${selectedStatus}`;

@@ -54,6 +54,8 @@ export default function AdminCafeRencontreCampaignDetail({ mode = 'admin' }: { m
   const queryClient = useQueryClient();
   const businessAuth = useBusinessAuth();
   const basePath = mode === 'business' ? '/business/cafe-rencontre' : '/admin/cafe-rencontre';
+  const scopeParam = mode === 'business' ? 'scope=business' : 'scope=mdiv_admin';
+  const cacheScope = mode === 'business' ? `business-${businessAuth.organization?.id || 0}` : 'admin';
   const canView = mode === 'admin' || businessAuth.hasGeneralPermission('cafe_rencontre', 'view');
 
   const [activeTab, setActiveTab] = useState<'speakers' | 'qrcode' | 'settings'>('speakers');
@@ -66,9 +68,9 @@ export default function AdminCafeRencontreCampaignDetail({ mode = 'admin' }: { m
     campaign: CafeRencontreCampaign;
     speakers: CafeRencontreSpeaker[];
   }>({
-    queryKey: ['admin-cafe-rencontre-campaign', mode, campaignId],
+    queryKey: ['admin-cafe-rencontre-campaign', cacheScope, campaignId],
     queryFn: async () => {
-      const res = await fetch(`/api/cafe_rencontre.php?action=get_campaign&id=${campaignId}`, {
+      const res = await fetch(`/api/cafe_rencontre.php?action=get_campaign&id=${campaignId}&${scopeParam}`, {
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
       });
@@ -84,7 +86,7 @@ export default function AdminCafeRencontreCampaignDetail({ mode = 'admin' }: { m
   // Mutations pour les intervenants
   const removeSpeakerMutation = useMutation({
     mutationFn: async (speakerId: number) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=remove_speaker', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=remove_speaker&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
@@ -103,7 +105,7 @@ export default function AdminCafeRencontreCampaignDetail({ mode = 'admin' }: { m
 
   const toggleSpeakerStatusMutation = useMutation({
     mutationFn: async (speaker: CafeRencontreSpeaker) => {
-      const res = await fetch('/api/cafe_rencontre.php?action=update_speaker', {
+      const res = await fetch(`/api/cafe_rencontre.php?action=update_speaker&${scopeParam}`, {
         method: 'POST',
         headers: getCafeAuthHeaders(mode),
         credentials: 'include',
