@@ -10,6 +10,13 @@
     "config": {
         "optimize-autoloader": true,
         "preferred-install": "dist",
-        "sort-packages": true
+        "sort-packages": true,
+        "policy": {
+            "advisories": {
+                "ignore": {
+                    "tecnickcom/tcpdf": "Usage texte brut uniquement (Cell/MultiCell dans diagnostic_pdf.php, sans parsing HTML/SVG non fiable)."
+                }
+            }
+        }
     }
 }
