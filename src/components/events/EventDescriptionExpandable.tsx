@@ -51,7 +51,7 @@ export default function EventDescriptionExpandable({
       // Nettoyage sécurisé du HTML avec styles autorisés (couleurs, alignement justifié, encadrés)
       return DOMPurify.sanitize(content, {
         ALLOWED_TAGS: [
-          'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'span', 
+          'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'span',
           'ul', 'ol', 'li', 'h3', 'h4', 'h5', 'h6', 'div', 'blockquote', 'hr', 'font', 'a'
         ],
         ALLOWED_ATTR: ['style', 'class', 'color', 'href', 'target', 'rel']
@@ -97,12 +97,12 @@ export default function EventDescriptionExpandable({
           style={
             !isExpanded
               ? {
-                  maxHeight: `${maxLines * 1.55}rem`,
-                  overflow: 'hidden'
-                }
+                maxHeight: `${maxLines * 1.55}rem`,
+                overflow: 'hidden'
+              }
               : {
-                  maxHeight: 'none'
-                }
+                maxHeight: 'none'
+              }
           }
           className="text-sm text-muted-foreground leading-relaxed text-justify [text-align-last:left] [hyphens:auto] transition-all duration-300 break-words space-y-2 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:mb-1 [&_strong]:text-foreground [&_b]:text-foreground [&_h4]:font-bold [&_h4]:text-foreground [&_h4]:text-base [&_h4]:mt-3 [&_h4]:mb-1"
           dangerouslySetInnerHTML={{ __html: cleanHtml }}
@@ -110,7 +110,7 @@ export default function EventDescriptionExpandable({
 
         {/* Dégradé de fondu progressif si le texte est tronqué */}
         {needsClamping && !isExpanded && (
-          <div 
+          <div
             className="pointer-events-none absolute bottom-0 inset-x-0 h-14 bg-gradient-to-t from-card via-card/75 to-transparent transition-opacity duration-300"
             aria-hidden="true"
           />

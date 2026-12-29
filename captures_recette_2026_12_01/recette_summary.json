@@ -1,0 +1,259 @@
+{
+  "captures": [
+    {
+      "filename": "01_home_agenda_desktop_1440x900.png",
+      "label": "Accueil + Nouvelle carte Agenda BNE (Desktop 1440x900)",
+      "size": 1271518
+    },
+    {
+      "filename": "02_home_hero_diaporama_single.png",
+      "label": "Accueil + Diaporama Hero dynamique (1 média actif)",
+      "size": 1295445
+    },
+    {
+      "filename": "03_home_hero_multi_media.png",
+      "label": "Accueil + Diaporama Hero multi-médias avec indicateurs",
+      "size": 1266252
+    },
+    {
+      "filename": "01b_home_agenda_tablet_768x1024.png",
+      "label": "Accueil + Carte Agenda (Tablette 768x1024)",
+      "size": 687854
+    },
+    {
+      "filename": "01c_home_agenda_mobile_390x844.png",
+      "label": "Accueil + Carte Agenda (Mobile 390x844)",
+      "size": 313869
+    },
+    {
+      "filename": "04_event_before_reserve_desktop_1440x900.png",
+      "label": "Page événement 2 colonnes avant inscription (Desktop)",
+      "size": 598208
+    },
+    {
+      "filename": "05_event_after_click_reserve_desktop.png",
+      "label": "Page événement après clic sur Réserver (formulaire intégré sans flou)",
+      "size": 380547
+    },
+    {
+      "filename": "06_event_registration_form_inline.png",
+      "label": "Formulaire d’inscription intégré rempli dans la colonne droite",
+      "size": 382540
+    },
+    {
+      "filename": "04b_event_registration_tablet_768x1024.png",
+      "label": "Page événement + formulaire intégré (Tablette 768x1024)",
+      "size": 483402
+    },
+    {
+      "filename": "06b_event_registration_mobile_390x844.png",
+      "label": "Page événement + formulaire intégré (Mobile 390x844)",
+      "size": 171395
+    },
+    {
+      "filename": "07_admin_organizations_list.png",
+      "label": "Admin — Liste des Organisations & Comptes Business",
+      "size": 132148
+    },
+    {
+      "filename": "08_admin_create_organization_form.png",
+      "label": "Admin — Formulaire de création d’organisation",
+      "size": 149052
+    },
+    {
+      "filename": "09_admin_general_permissions_17.png",
+      "label": "Admin — Matrice des 17 permissions générales",
+      "size": 153152
+    },
+    {
+      "filename": "10_admin_event_permissions_8.png",
+      "label": "Admin — Matrice des 8 modules événementiels",
+      "size": 153220
+    },
+    {
+      "filename": "14_admin_events_with_organization_column.png",
+      "label": "Admin — Liste des événements avec Organisme propriétaire et statut publication",
+      "size": 265214
+    },
+    {
+      "filename": "15_admin_hero_cms_selected.png",
+      "label": "Admin — Gestion du Hero (médias actifs, ordre, durée, transitions)",
+      "size": 216267
+    },
+    {
+      "filename": "15b_admin_hero_cms_gallery_selection.png",
+      "label": "Admin — Galerie CMS avec cases à cocher Afficher dans le Hero",
+      "size": 355123
+    },
+    {
+      "filename": "11_business_login.png",
+      "label": "Portail Business — Écran de connexion",
+      "size": 79021
+    },
+    {
+      "filename": "12_business_dashboard_desktop_1440x900.png",
+      "label": "Espace Business — Tableau de bord organisation (Desktop)",
+      "size": 164325
+    },
+    {
+      "filename": "12b_business_dashboard_mobile_390x844.png",
+      "label": "Espace Business — Tableau de bord organisation (Mobile)",
+      "size": 89204
+    },
+    {
+      "filename": "13_business_events_management.png",
+      "label": "Espace Business — Gestion des événements cloisonnée (sans événements MDIV)",
+      "size": 76163
+    },
+    {
+      "filename": "16_security_access_denied_business_to_admin.png",
+      "label": "Sécurité — Tentative d’accès direct /admin par compte Business bloquée",
+      "size": 87768
+    }
+  ],
+  "overflowChecks": [
+    {
+      "filename": "01_home_agenda_desktop_1440x900.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "02_home_hero_diaporama_single.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "03_home_hero_multi_media.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "01b_home_agenda_tablet_768x1024.png",
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "hasOverflow": false
+    },
+    {
+      "filename": "01c_home_agenda_mobile_390x844.png",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "hasOverflow": false
+    },
+    {
+      "filename": "04_event_before_reserve_desktop_1440x900.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "05_event_after_click_reserve_desktop.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "06_event_registration_form_inline.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "04b_event_registration_tablet_768x1024.png",
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "hasOverflow": false
+    },
+    {
+      "filename": "06b_event_registration_mobile_390x844.png",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "hasOverflow": false
+    },
+    {
+      "filename": "07_admin_organizations_list.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "08_admin_create_organization_form.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "09_admin_general_permissions_17.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "10_admin_event_permissions_8.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "14_admin_events_with_organization_column.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "15_admin_hero_cms_selected.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "15b_admin_hero_cms_gallery_selection.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "11_business_login.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "12_business_dashboard_desktop_1440x900.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "12b_business_dashboard_mobile_390x844.png",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "hasOverflow": false
+    },
+    {
+      "filename": "13_business_events_management.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    },
+    {
+      "filename": "16_security_access_denied_business_to_admin.png",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasOverflow": false
+    }
+  ],
+  "assertions": [
+    "Admin MDIV connecté via /api-auth.php",
+    "Événement MDIV futur créé (#3)",
+    "Organisation Business créée (#2 Horizon Capital Partners)",
+    "Événement Business créé (#4 en pending_review)",
+    "Connexion UI Admin MDIV réussie",
+    "Connexion UI Business réussie",
+    "Isolation UI confirmée : Business voit uniquement ses événements",
+    "Sécurité confirmée : Business redirigé hors de /admin vers /admin/login (+ 403 serveur)"
+  ],
+  "errors": []
+}
