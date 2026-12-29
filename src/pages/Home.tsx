@@ -32,7 +32,7 @@ function AIAppsBlock() {
       <div className="relative z-10 flex flex-col h-full">
         <div className="flex items-center justify-between mb-2">
           <div className="eyebrow flex items-center gap-2 text-primary text-[13px]">
-            <Sparkles size={12} className="text-gold" /> 
+            <Sparkles size={12} className="text-gold" />
             Pôle Technologies & IA
           </div>
           <div className="text-[9px] uppercase tracking-[0.2em] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-sm font-semibold">
@@ -46,8 +46,8 @@ function AIAppsBlock() {
 
         <div className="mt-auto pt-2 border-t border-border/50 flex justify-between items-center text-[10px] text-muted-foreground">
           <span>Démo Interactive BNE</span>
-          <Link to="/services-ia" className="text-primary hover:text-gold-light underline font-bold">
-            Accéder aux Services IA ➔
+          <Link to="/contact" className="text-primary hover:text-gold-light underline font-bold">
+            Faire une demande d'accès aux Services IA ➔
           </Link>
         </div>
       </div>
@@ -183,7 +183,7 @@ export default function Home() {
     try {
       const response = await fetch("/api-visites.php");
       if (!response.ok) throw new Error("Erreur réseau");
-      
+
       const result = await response.json();
       if (result.success && result.total) {
         setVisitCount(result.total);
@@ -199,7 +199,7 @@ export default function Home() {
     try {
       const response = await fetch("/api-avis.php");
       if (!response.ok) throw new Error("API Network error");
-      
+
       const result = await response.json();
       if (result.success && result.data && result.data.length > 0) {
         const formattedReviews = result.data.map((item: any) => ({
